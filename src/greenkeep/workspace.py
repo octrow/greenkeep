@@ -12,6 +12,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import tempfile
 import time
 import tomllib
 from dataclasses import dataclass
@@ -161,9 +162,13 @@ def clone(target: Target) -> Workspace:
     origin = _origin(target)
     if not origin:
         raise WorkspaceError(f"{name}: local checkout has no origin to clone")
-    run_dir = CACHE / f"run-{name}-{time.strftime('%Y%m%d-%H%M%S')}"
+    CACHE.mkdir(parents=True, exist_ok=True)
+    # mkdtemp: two clones of one repo in the same second must not share a directory
+    run_dir = Path(
+        tempfile.mkdtemp(prefix=f"run-{name}-{time.strftime('%Y%m%d-%H%M%S')}-", dir=CACHE)
+    )
     root, scratch = run_dir / name, run_dir / "scratch"
-    scratch.mkdir(parents=True)
+    scratch.mkdir()
     reference = ["--reference-if-able", str(src)] if src else []
     sh(["git", "clone", "-q", *reference, origin, str(root)], run_dir)
     if src and (src / ".env").is_file():
