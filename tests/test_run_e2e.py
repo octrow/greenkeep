@@ -214,13 +214,18 @@ def test_in_a_boost_a_new_test_file_is_held_to_the_repo_rules_only(tmp_path, mon
     assert state.merged_today() == 1
 
 
-def test_timed_out_attempt_counts_and_the_finding_waits_for_the_next_run(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "why", ["claude timed out after 600s", "claude stopped: Reached maximum number of turns (40)"]
+)
+def test_an_attempt_out_of_time_or_turns_counts_and_the_finding_waits_for_the_next_run(
+    tmp_path, monkeypatch, why
+):
     src = make_repo(tmp_path, monkeypatch, {"demo.py": BIG})
     calls = []
 
     def hang(*_):
         calls.append(1)
-        raise run.ClaudeCliError("claude timed out after 600s")
+        raise run.ClaudeCliError(why)
 
     monkeypatch.setattr(llm, "ask", hang)
     state, _ = dry_run(src)

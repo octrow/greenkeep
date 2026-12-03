@@ -362,7 +362,9 @@ def work(job: Job, f: Finding) -> bool:
 
 
 def _timed_out(exc: Exception) -> bool:
-    return isinstance(exc, TimeoutError) or "timed out after" in str(exc)
+    """Out of time, turns or budget: the same call at once would run out the same way."""
+    text = str(exc)
+    return isinstance(exc, TimeoutError) or "timed out after" in text or "claude stopped:" in text
 
 
 def clip(text: str) -> str:

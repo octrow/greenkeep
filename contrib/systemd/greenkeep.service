@@ -11,4 +11,11 @@ WorkingDirectory=%h/dev/greenkeep
 ExecStart=%h/.local/bin/uv run --project %h/dev/greenkeep greenkeep --push
 # a run clones, syncs and tests up to every tended repo
 TimeoutStartSec=4h
+# a run peaked at 1.3G (2026-11-30): a tended repo's runaway suite is slowed at 3G and
+# killed at 4G, instead of pushing the other services on the host into swap
+MemoryHigh=3G
+MemoryMax=4G
+# the kill ends that suite, which the run reports as crashed; the default stops the whole
+# run with no digest, and the next hour dies on the same repo
+OOMPolicy=continue
 Nice=10

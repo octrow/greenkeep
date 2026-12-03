@@ -107,7 +107,8 @@ Module: `cli`, `ui`, `config`
 Decides: whether this run does anything at all.
 Branches:
 - `~/.config/greenkeep/PAUSE` exists → log "paused", exit 0, no digest;
-- absent → go on.
+- `--push` while another `--push` run holds `~/.local/share/greenkeep/run.lock` (`flock`, held for the whole run) → log a warning, exit 0, no digest; a dry run takes no lock;
+- otherwise → go on.
 Only the owner writes the file; the owner or the dashboard deletes it. greenkeep never pauses itself (ADR 0004): a bad merge cools its repo down instead (step 9).
 Module: `cli`, `config`
 
@@ -328,11 +329,11 @@ Module: `run`, `github`, `state`
 Decides: what a failed attempt costs.
 Branches:
 - Claude unavailable (`llm.unavailable`: `UsageLimitError`, `NotLoggedInError`, or a Claude error with an API 5xx, overload or connection failure) → not counted, raised (step 24);
-- any other Claude error (timeout, API 4xx such as "prompt is too long", unreadable reply) → counted like a bad change;
+- any other Claude error (timeout, a call out of turns or budget, API 4xx such as "prompt is too long", unreadable reply) → counted like a bad change;
 - counted: attempts + 1, next attempt at once; dependency kinds park at once (`retries = False`); others park at 3;
-- parked, kind escalates (all but dependency kinds) and fewer than 2 escalations this run (`MAX_ESCALATIONS`, counted in `Digest.escalated`, which the digest text does not show) → the agent: `AGENT_MODEL` (Opus 5.5) at medium effort, 30 min, Claude Code with `Read,Grep,Glob,Edit,Write` and Bash only for `uv run pytest`, `uv run ruff`, `git diff`, `git status`, in the reset clone; its prompt has the finding, the kind's gate note and every failure of this run. Then its caches and an untracked `uv.lock` are cleaned; no change → failure "the agent changed nothing: <its last line>"; otherwise the same gate (step 19), review (step 20) and land (step 21). Merged → done. Failed (not unavailable) → its reason joins the list;
+- parked, kind escalates (all but dependency kinds) and fewer than 2 escalations this run (`MAX_ESCALATIONS`, counted in `Digest.escalated`, which the digest text does not show) → the agent: `AGENT_MODEL` (Opus 5.5) at medium effort, 30 min, 150 turns, $15 (`AGENT_MAX_TURNS`, `AGENT_MAX_BUDGET_USD`), Claude Code with `Read,Grep,Glob,Edit,Write` and Bash only for `uv run pytest`, `uv run ruff`, `git diff`, `git status`, in the reset clone; its prompt has the finding, the kind's gate note and every failure of this run. Then its caches and an untracked `uv.lock` are cleaned; no change → failure "the agent changed nothing: <its last line>"; otherwise the same gate (step 19), review (step 20) and land (step 21). Merged → done. Failed (not unavailable) → its reason joins the list;
 - parked and not merged by the agent → digest "Gave up", the clone is reset to the base branch (a refused merge left it on the fix commit), the PR of that branch closed and the branch deleted (push, #23, #25), the base HEAD kept as `parked_head`, issue labelled `greenkeep-gave-up` and closed with this run's one-line reasons (the agent's last), issue cleared in state;
-- timeout → counted, then stop this finding for the run (to the agent if that was the last attempt), try the next candidate;
+- timeout, or a call stopped by its own cap (every other role: 40 turns, $3 by the CLI's list-price count, `MAX_TURNS`, `MAX_BUDGET_USD`) → counted, then stop this finding for the run (to the agent if that was the last attempt), try the next candidate;
 - 2 parked in this repo in this run → cool-down 7 days (step 7) from the clone's HEAD, problem line "N findings parked in a row, cool-down until <date>", no more findings; Dependabot still runs.
 Module: `run`, `state`, `github`
 

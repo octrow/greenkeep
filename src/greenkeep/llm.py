@@ -26,6 +26,12 @@ REVIEW_TIMEOUT = 900
 # a hunt is optional work on a clean repo: a slow one is dropped, not waited for
 # (effort high and no source in the prompt ran 15 min on one 300-line module)
 HUNT_TIMEOUT = 300
+# One call's own caps, under its timeout: a role looping on a tool stops by turns, one
+# burning tokens by the CLI's list-price count (it counts on a subscription login too).
+# First guesses (2026-12-03), wide enough that only a runaway hits them: tune them from
+# the `turns` and `cost` every call leaves in the repo's event.
+MAX_TURNS = 40
+MAX_BUDGET_USD = 3.0
 READ_TOOLS = "Read,Grep,Glob"  # neither role may write: greenkeep applies the reply
 # none of the owner's Claude Code settings: their hooks, plugins and CLAUDE.md would make a
 # role's prompt depend on the machine it runs on (and cost a third more time and tokens)
@@ -76,10 +82,12 @@ def _claude(
     timeout: int,
     tools: str = READ_TOOLS,
     allowed: str | None = None,
+    max_turns: int = MAX_TURNS,
+    max_budget_usd: float = MAX_BUDGET_USD,
 ):
     """One Claude Code call in the clone, read-only unless `tools` says otherwise; its
-    duration goes into the repo's event."""
-    start, login, ok = time.monotonic(), on_login(_now()), False
+    duration, turns and cost go into the repo's event."""
+    start, login, ok, spent = time.monotonic(), on_login(_now()), False, {}
     try:
         reply = run_claude(
             prompt,
@@ -92,9 +100,17 @@ def _claude(
             timeout=timeout,
             setting_sources=SETTING_SOURCES,
             direct=login,
+            max_turns=max_turns,
+            max_budget_usd=max_budget_usd,
         )
         ok = True
+        spent = {**getattr(reply, "raw", {}), "total_cost_usd": getattr(reply, "cost_usd", None)}
         return reply
+    except ClaudeCliError as exc:
+        # a call stopped by its cap still prints what it spent: what the caps are tuned from
+        envelope = extract_json_or_none(exc.stdout)
+        spent = envelope if isinstance(envelope, dict) else {}
+        raise
     finally:
         add_call(
             service="claude",
@@ -103,6 +119,8 @@ def _claude(
             login=login,
             ok=ok,
             ms=round((time.monotonic() - start) * 1000),
+            turns=spent.get("num_turns"),
+            cost=spent.get("total_cost_usd"),
         )
 
 
@@ -162,6 +180,8 @@ class Reply:
 
 
 AGENT_TIMEOUT = 1800  # it runs the suite itself, several times
+AGENT_MAX_TURNS = 150  # first guesses too: see MAX_TURNS
+AGENT_MAX_BUDGET_USD = 15.0
 AGENT_EFFORT = "medium"  # owner, 2026-11-05: Opus 5.5 medium
 AGENT_TOOLS = "Read,Grep,Glob,Edit,Write,Bash"
 # Bash only for checking its own work; anything else is denied without asking (-p mode)
@@ -209,6 +229,8 @@ def agent(prompt: str, model: str, root: Path) -> Reply:
         AGENT_TIMEOUT,
         tools=AGENT_TOOLS,
         allowed=AGENT_ALLOWED,
+        max_turns=AGENT_MAX_TURNS,
+        max_budget_usd=AGENT_MAX_BUDGET_USD,
     )
     sha = hashlib.sha1((AGENT_SYSTEM + prompt).encode()).hexdigest()[:12]
     return Reply(res.text, model, sha)

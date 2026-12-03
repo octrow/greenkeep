@@ -7,7 +7,10 @@ is kept. The scheduled run is `greenkeep --push`.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -20,7 +23,7 @@ from .digest import Digest, send
 from .llm import unavailable
 from .logsetup import DAEMON_CMDS, DAEMON_LOG, LOGS, register_log_secrets, setup_logging
 from .run import run_repo
-from .state import State
+from .state import DEFAULT_DB, State
 from .workspace import WorkspaceError, sweep
 
 log = logging.getLogger("greenkeep")
@@ -31,6 +34,22 @@ PROBLEM_CHARS = 200
 # next hourly run starts it all over again; one more repo after this fits in the last hour
 RUN_DEADLINE = timedelta(hours=3)
 UNREACHED = "unreached"  # the mark naming the repos the last run did not get to
+RUN_LOCK = DEFAULT_DB.with_name("run.lock")
+
+
+@contextmanager
+def _run_lock() -> Iterator[bool]:
+    """The lock one --push run holds for its whole length; False while another run has it.
+    systemd never starts the timer's run twice, so this is a run by hand next to it: both
+    would open a PR for the same finding."""
+    RUN_LOCK.parent.mkdir(parents=True, exist_ok=True)
+    with RUN_LOCK.open("w") as held:  # closing it lets go of the lock
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+        else:
+            yield True
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -150,6 +169,16 @@ def main(argv: list[str] | None = None) -> int:
     if paused():
         log.info("paused: %s exists", PAUSE_FILE)
         return 0
+    if not a.push:  # a dry run pushes nothing and keeps no state: it may run next to anything
+        return _run(a)
+    with _run_lock() as free:
+        if not free:
+            log.warning("another --push run holds %s: nothing done", RUN_LOCK)
+            return 0
+        return _run(a)
+
+
+def _run(a: argparse.Namespace) -> int:
     # the timer fires hourly; one scheduled run per day, an interrupted one starts over
     scheduled = a.push and not a.repos
     # a dry run never touches the persistent state: attempts and budget stay unspent

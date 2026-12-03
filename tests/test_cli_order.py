@@ -235,3 +235,18 @@ def test_a_claude_stop_keeps_the_unstarted_repos_first_and_named_runs_leave_the_
     assert state.mark(cli.UNREACHED) == "a,b,c"
     cli._run_all([Target("octrow/c")], opts, state, False)  # a named run: the mark stays
     assert state.mark(cli.UNREACHED) == "a,b,c"
+
+
+def test_a_push_run_next_to_another_does_nothing_and_a_dry_run_is_not_held_back(
+    monkeypatch, tmp_path
+):
+    sent: list[str] = []
+    ran = []
+    args = (monkeypatch, tmp_path, sent)
+    with cli._run_lock() as free:  # the other run
+        assert free
+        assert scheduled_main(*args, run_all=lambda *_: ran.append(1) or Digest())[1] == 0
+        assert not ran and not sent
+        assert cli.main([]) == 0 and ran == [1]  # a dry run takes no lock
+    scheduled_main(*args, run_all=lambda *_: ran.append(1) or Digest())
+    assert ran == [1, 1]

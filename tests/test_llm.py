@@ -137,3 +137,41 @@ def test_without_login_hours_the_login_always_pays(monkeypatch, tmp_path):
     )
     llm.ask("sys", "prompt", "claude-opus-5-5", tmp_path)
     assert seen["direct"] and seen["model"] == "claude-opus-5-5"
+
+
+def test_every_call_is_capped_and_leaves_its_turns_and_cost_in_the_event(monkeypatch, tmp_path):
+    seen, calls = {}, []
+
+    def fake(prompt, **kw):
+        seen.update(kw)
+        return SimpleNamespace(text="done", cost_usd=0.4, raw={"num_turns": 7})
+
+    monkeypatch.setattr(llm, "run_claude", fake)
+    monkeypatch.setattr(llm, "add_call", lambda **call: calls.append(call))
+    llm.ask("sys", "prompt", "m", tmp_path)
+    assert (seen["max_turns"], seen["max_budget_usd"]) == (llm.MAX_TURNS, llm.MAX_BUDGET_USD)
+    assert (calls[0]["ok"], calls[0]["turns"], calls[0]["cost"]) == (True, 7, 0.4)
+    llm.agent("prompt", "m", tmp_path)  # it runs the suite itself: its own, wider caps
+    assert seen["max_turns"] == llm.AGENT_MAX_TURNS
+    assert seen["max_budget_usd"] == llm.AGENT_MAX_BUDGET_USD
+
+
+def test_a_call_stopped_by_its_cap_still_records_what_it_spent(monkeypatch, tmp_path):
+    calls = []
+
+    def stopped(prompt, **kw):
+        raise ClaudeCliError(
+            "claude stopped: Reached maximum number of turns (40)",
+            stdout='{"type": "result", "num_turns": 41, "total_cost_usd": 1.2}',
+        )
+
+    monkeypatch.setattr(llm, "run_claude", stopped)
+    monkeypatch.setattr(llm, "add_call", lambda **call: calls.append(call))
+    with pytest.raises(ClaudeCliError):
+        llm.ask("sys", "prompt", "m", tmp_path)
+    assert (calls[0]["ok"], calls[0]["turns"], calls[0]["cost"]) == (False, 41, 1.2)
+    monkeypatch.setattr(llm, "run_claude", lambda p, **kw: (_ for _ in ()).throw(TimeoutError()))
+    with pytest.raises(TimeoutError):  # not Claude's own error: nothing to read, still recorded
+        llm.ask("sys", "prompt", "m", tmp_path)
+    assert (calls[1]["ok"], calls[1]["turns"]) == (False, None)
+    assert not llm.unavailable(ClaudeCliError("claude stopped: Reached maximum budget ($3)"))
