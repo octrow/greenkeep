@@ -121,8 +121,8 @@ E1. Сделано: `github.give_up`, `run.close_parked`, `run.revive_parked`; `
 |---|---|---|---|
 | L1 | Числа пределов — первая прикидка без замеров. Через неделю прогонов собрать `turns` и `cost` из `events.jsonl` и поставить пределы по ним | MEDIUM | открыто |
 | L2 | Не подтверждено: считает ли CLI `cost` при вызове через OmniRoute (`claude/<модель>`, вне часов логина). Если нет, там работает только предел ходов | LOW | открыто |
-| L4 | В `contrib/systemd/greenkeep.service` добавлены `MemoryHigh=3G`, `MemoryMax=4G` и `OOMPolicy=continue` (пик прогона 30.11 — 1,3 ГБ). На сервере юнит не обновлён | MEDIUM | открыто |
-| L3 | Нужен `claude-subprocess` с `max_turns` и `max_budget_usd`: после его публикации обновить `uv.lock` и поднять нижнюю границу в `pyproject.toml` тем же коммитом; до этого каждый вызов модели падает с `TypeError` | HIGH | открыто |
+| L4 | В `contrib/systemd/greenkeep.service` добавлены `MemoryHigh=3G`, `MemoryMax=4G` и `OOMPolicy=continue` (пик прогона 30.11 — 1,3 ГБ). На сервере три строки вписаны в юнит 2026-12-03 (у серверного юнита свои `TZ` и `claude.env`, целиком не копировать) | MEDIUM | сделано 2026-12-03 |
+| L3 | Нужен `claude-subprocess` с `max_turns` и `max_budget_usd`. Замок на `65c77a1`, нижняя граница `>=0.1.13`; у `0.1.13` с PyPI этих параметров нет, точную границу даст следующий релиз библиотеки | HIGH | сделано 2026-12-03 |
 
 ## Надёжность сервера (system design review, 2026-11-05)
 
