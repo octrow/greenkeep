@@ -9,7 +9,7 @@ from __future__ import annotations
 import argparse
 import fcntl
 import logging
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import date, datetime, timedelta
@@ -38,7 +38,7 @@ RUN_LOCK = DEFAULT_DB.with_name("run.lock")
 
 
 @contextmanager
-def _run_lock() -> Iterator[bool]:
+def _run_lock() -> Generator[bool]:
     """The lock one --push run holds for its whole length; False while another run has it.
     systemd never starts the timer's run twice, so this is a run by hand next to it: both
     would open a PR for the same finding."""

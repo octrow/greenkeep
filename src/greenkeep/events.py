@@ -13,7 +13,7 @@ import os
 import subprocess
 import time
 import traceback
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
@@ -86,7 +86,7 @@ def add_call(**call) -> None:
 
 
 @contextmanager
-def wide(kind: str, **fields) -> Iterator[dict]:
+def wide(kind: str, **fields) -> Generator[dict]:
     """The unit's event: outcome ok/error (+ error type/message), duration_ms; re-raises."""
     ev = dict(fields)
     token = _current.set(ev)

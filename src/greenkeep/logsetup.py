@@ -127,7 +127,7 @@ def _install_excepthooks() -> None:
     threading.excepthook = lambda a: log.error(
         "uncaught exception in thread %s",
         a.thread.name if a.thread else "?",
-        exc_info=(a.exc_type, a.exc_value, a.exc_traceback),
+        exc_info=a.exc_value,
     )
 
 
