@@ -113,23 +113,33 @@ def close_vanished(job: Job) -> None:
             why = "greenkeep no longer finds this, closing."
         else:
             continue
-        _settle_branch(job, fp)
+        if not _settle_branch(job, fp):
+            continue  # gh failed: the merge may exist, leave it and the issue for the next run
         if github.close_issue(job.ws, issue, why):
             bump("closed_issues")
             job.state.set(job.ws.name, fp, issue=None)
 
 
-def _settle_branch(job: Job, fp: str) -> None:
+def _settle_branch(job: Job, fp: str) -> bool:
     """A run killed mid-PR left one of two things: GitHub merged it before the state was
     written (record the merge, so it is watched and spends the budget), or the PR is open or
     only the branch is pushed (close and delete: nobody comes back to it)."""
     branch = _branch_of(fp)
-    if pr := github.merged_pr(job.ws, branch):
-        sha = github.merge_sha(job.ws, pr)
+    try:
+        pr = github.merged_pr(job.ws, branch)
+    except WorkspaceError as exc:
+        log.warning("%s: cannot ask GitHub about %s: %s", job.ws.name, branch, exc)
+        return False
+    if pr:
+        try:
+            sha = github.merge_sha(job.ws, pr)
+        except WorkspaceError:
+            sha = ""  # the revert check backfills it from the PR
         job.state.set(job.ws.name, fp, status="merged", pr=pr, sha=sha)
         append("merged", {"finding": fp, "model": "unknown (run killed)", "pr": pr, "sha": sha})
     else:
         github.abandon(job.ws, branch)
+    return True
 
 
 def close_parked(job: Job) -> None:
@@ -519,6 +529,7 @@ def _tell_owner(ws: Workspace, state: State, digest: Digest) -> None:
         key = f"told:{ws.name}:{note}"
         if not state.mark(key):
             digest.owner.append(f"{ws.name}: {note}")
+            digest.new_notes = True
             state.set_mark(key, date.today().isoformat())
 
 

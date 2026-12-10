@@ -242,12 +242,27 @@ def test_a_dead_login_is_told_once_a_day_too(monkeypatch, tmp_path):
 def test_a_stopped_run_with_a_new_readiness_note_is_not_dropped(monkeypatch, tmp_path):
     # the note is marked told as it is added: a dropped digest would lose it for good
     stopped = Digest(
-        limited=True, owner=["Claude is logged out (seen at a): log in", "a: no README"]
+        limited=True,
+        owner=["Claude is logged out (seen at a): log in", "a: has no README.md"],
+        new_notes=True,
     )
     sent = []
     for _ in range(2):
         scheduled_main(monkeypatch, tmp_path, sent, run_all=lambda *_: stopped)
     assert len(sent) == 2
+
+
+def test_an_owner_line_that_comes_back_every_run_does_not_defeat_the_once_a_day_rule(
+    monkeypatch, tmp_path
+):
+    again = Digest(
+        limited=True,
+        owner=["a: baseline tests are red in a clean clone, and the heal did not fix them"],
+    )
+    sent = []
+    for _ in range(2):
+        scheduled_main(monkeypatch, tmp_path, sent, run_all=lambda *_: again)
+    assert len(sent) == 1
 
 
 def test_a_stopped_run_that_merged_something_is_still_told(monkeypatch, tmp_path):

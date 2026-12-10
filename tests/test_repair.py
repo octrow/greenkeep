@@ -1,6 +1,8 @@
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from greenkeep import github, repair
 from greenkeep.core import Options
 from greenkeep.digest import Digest
@@ -52,4 +54,28 @@ def test_a_heal_without_a_slot_or_after_a_crash_says_so_and_marks_nothing(monkey
     assert repair.heal(ws, RED, opts, state, full) == repair.NO_SLOT
     crashed = SuiteRun(False, {}, "Fatal Python error", crashed=True)
     assert repair.heal(ws, crashed, opts, state, Digest()) == repair.CRASHED
+    assert state.mark("heal:demo") == ""
+
+
+def test_a_heal_whose_land_raises_something_unexpected_is_still_marked_but_a_kill_is_not(
+    monkeypatch, tmp_path
+):
+    ws, _ = heal_fixture(monkeypatch, tmp_path)
+    opts = Options(True, 3, SimpleNamespace(), False, None)
+
+    def land(error):
+        def raise_(*a):
+            raise error
+
+        monkeypatch.setattr(repair, "_land", raise_)
+
+    land(ValueError("no issue/PR number in gh output"))
+    state = State(Path(":memory:"))
+    with pytest.raises(ValueError):
+        repair.heal(ws, RED, opts, state, Digest())
+    assert state.mark("heal:demo") == "head"
+    land(KeyboardInterrupt())  # what a kill is to the run: no mark
+    state = State(Path(":memory:"))
+    with pytest.raises(KeyboardInterrupt):
+        repair.heal(ws, RED, opts, state, Digest())
     assert state.mark("heal:demo") == ""

@@ -331,8 +331,7 @@ def _report(digest: Digest, opts: Options, state: State) -> None:
     # Claude out (limit, dead login) and nothing done: the next hourly runs would only
     # repeat it, for days if the login is what died. Once a day
     # a readiness note told for the first time is marked told: dropping it would lose it
-    notes = [o for o in digest.owner if not o.startswith(LOGGED_OUT)]
-    if digest.limited and not digest.merged and not digest.parked and not notes:
+    if digest.limited and not digest.merged and not digest.parked and not digest.new_notes:
         today = date.today().isoformat()
         if state.mark(UNAVAILABLE_TOLD) == today:
             return

@@ -91,7 +91,8 @@ def abandon(ws: Workspace, branch: str) -> bool:
 
 
 def merged_pr(ws: Workspace, branch: str) -> int | None:
-    """The PR GitHub merged from this branch, if any; None when gh fails too."""
+    """The PR GitHub merged from this branch, or None when there is none; a failed gh
+    raises WorkspaceError (that is not "none")."""
     out = sh(
         [
             "gh",
@@ -107,7 +108,6 @@ def merged_pr(ws: Workspace, branch: str) -> int | None:
             ".[0].number // empty",
         ],
         ws.root,
-        check=False,
     ).stdout.strip()
     return int(out) if out.isdigit() else None
 

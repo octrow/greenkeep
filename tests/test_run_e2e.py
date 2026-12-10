@@ -1082,3 +1082,33 @@ def test_a_red_baseline_goes_to_the_owner_only_when_the_heal_tried_or_cannot_try
     assert "did not fix" in d.owner[0] and "hang" in d.owner[1]
     assert "no agent slot left, the next run" in d.problems[0]
     assert "crashed" in d.problems[1] and "next run tries again" in d.problems[1]
+
+
+def settle_job(tmp_path, monkeypatch, merged_pr, merge_sha):
+    state = run.State(Path(":memory:"))
+    state.set("demo", "lint:x", issue=4)
+    ws = workspace.Workspace("demo", tmp_path, tmp_path, "main")
+    abandoned = []
+    monkeypatch.setattr(github, "merged_pr", merged_pr)
+    monkeypatch.setattr(github, "merge_sha", merge_sha)
+    monkeypatch.setattr(github, "abandon", lambda ws, b: abandoned.append(b))
+    return SimpleNamespace(ws=ws, state=state), abandoned
+
+
+def test_a_failed_gh_call_leaves_the_vanished_finding_alone_for_this_run(tmp_path, monkeypatch):
+    def down(ws, branch):
+        raise workspace.WorkspaceError("gh pr list exit 1")
+
+    job, abandoned = settle_job(tmp_path, monkeypatch, down, lambda ws, pr: "x")
+    assert run._settle_branch(job, "lint:x") is False
+    assert abandoned == [] and job.state.status("demo", "lint:x") == "open"
+
+
+def test_a_merge_whose_sha_cannot_be_fetched_is_recorded_with_an_empty_sha(tmp_path, monkeypatch):
+    def down(ws, pr):
+        raise workspace.WorkspaceError("gh pr view exit 1")
+
+    job, _ = settle_job(tmp_path, monkeypatch, lambda ws, b: 7, down)
+    assert run._settle_branch(job, "lint:x") is True
+    assert job.state.status("demo", "lint:x") == "merged"
+    assert job.state.merges("demo") == [("lint:x", 7, "")]  # reverts.check backfills it
