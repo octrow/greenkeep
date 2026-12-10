@@ -139,6 +139,8 @@ def _settle_branch(job: Job, fp: str) -> bool:
         append("merged", {"finding": fp, "model": "unknown (run killed)", "pr": pr, "sha": sha})
     else:
         github.abandon(job.ws, branch)
+        if job.state.status(job.ws.name, fp) == "proposed":
+            job.state.set(job.ws.name, fp, status="parked")
     return True
 
 
@@ -147,10 +149,10 @@ def park_closed_proposals(job: Job) -> None:
     to bring it back). A failed gh changes nothing this run."""
     current = {f.fingerprint for f in job.base.findings}
     for fp, pr, _ in job.state.proposed(job.ws.name):
-        if fp not in current:
+        if fp not in current or pr is None:
             continue  # close_vanished settles it
         try:
-            closed = github.closed_pr(job.ws, _branch_of(fp))
+            closed = github.pr_closed(job.ws, pr)
         except WorkspaceError as exc:
             log.warning("%s: cannot ask GitHub about PR #%s: %s", job.ws.name, pr, exc)
             continue

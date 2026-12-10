@@ -37,6 +37,7 @@ STATUSES = {
     "Merged": "merged",
     "Gave up": "parked",
     "In progress": "open",
+    "Waiting for you": "proposed",
     "Reverted": "reverted",
 }
 COLUMNS = [

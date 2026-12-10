@@ -93,15 +93,6 @@ def abandon(ws: Workspace, branch: str) -> bool:
 def merged_pr(ws: Workspace, branch: str) -> int | None:
     """The PR GitHub merged from this branch, or None when there is none; a failed gh
     raises WorkspaceError (that is not "none")."""
-    return _pr_in_state(ws, branch, "merged")
-
-
-def closed_pr(ws: Workspace, branch: str) -> int | None:
-    """The PR closed without a merge from this branch, or None; a failed gh raises."""
-    return _pr_in_state(ws, branch, "closed")
-
-
-def _pr_in_state(ws: Workspace, branch: str, state: str) -> int | None:
     out = sh(
         [
             "gh",
@@ -110,7 +101,7 @@ def _pr_in_state(ws: Workspace, branch: str, state: str) -> int | None:
             "--head",
             branch,
             "--state",
-            state,
+            "merged",
             "--json",
             "number",
             "--jq",
@@ -119,6 +110,11 @@ def _pr_in_state(ws: Workspace, branch: str, state: str) -> int | None:
         ws.root,
     ).stdout.strip()
     return int(out) if out.isdigit() else None
+
+
+def pr_closed(ws: Workspace, pr: int) -> bool:
+    """Whether this PR was closed without a merge; a failed gh raises."""
+    return _gh(ws, "pr", "view", str(pr), "--json", "state", "--jq", ".state") == "CLOSED"
 
 
 def _repo(ws: Workspace) -> str:

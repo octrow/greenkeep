@@ -975,6 +975,8 @@ class FakeGh:
         return 0, "", ""
 
     def _pr_view(self, cmd, cwd):
+        if "state" in cmd:
+            return 0, next(p["state"] for p in self.prs.values() if p["n"] == int(cmd[3])), ""
         return 0, "abc123\n", ""
 
     def _pr_close(self, cmd, cwd):
@@ -1181,13 +1183,23 @@ def test_a_plan_pr_the_owner_closed_parks_the_finding(tmp_path, monkeypatch):
     assert state.status("demo", fp) == "parked"
 
 
+def test_an_older_closed_pr_of_the_branch_does_not_park_the_finding(tmp_path, monkeypatch):
+    src, gh, state = plan_push(tmp_path, monkeypatch)
+    push_run(src, state)
+    [fp] = [r["fp"] for r in state.rows()]
+    gh.prs[run._branch_of(fp)]["state"] = "OPEN"  # the newer PR, the one in the state
+    gh.prs["old-closed"] = {"n": 99, "state": "CLOSED"}  # an older closed PR, same branch
+    push_run(src, state)
+    assert state.status("demo", fp) == "proposed"
+
+
 def test_a_failed_gh_call_leaves_a_proposed_finding_alone(tmp_path, monkeypatch):
     def down(ws, branch):
         raise workspace.WorkspaceError("gh pr list exit 1")
 
     job, _ = settle_job(tmp_path, monkeypatch, down, lambda ws, pr: "x")
     job.state.set("demo", "plan:1", status="proposed", pr=3)
-    monkeypatch.setattr(github, "closed_pr", down)
+    monkeypatch.setattr(github, "pr_closed", down)
     job.base = run.Baseline(
         workspace.TestRun(True, {}, ""), frozenset(), [SimpleNamespace(fingerprint="plan:1")]
     )
@@ -1203,6 +1215,12 @@ def test_a_vanished_proposed_finding_gets_its_open_pr_closed(tmp_path, monkeypat
     job.base = run.Baseline(workspace.TestRun(True, {}, ""), frozenset(), [])
     run.close_vanished(job)
     assert run._branch_of("plan:1") in abandoned
+    assert job.state.status("demo", "plan:1") == "parked"
+    other = Finding("plan", "other", "a.py", 0, "m", "plan:other")
+    cov = {"files": {"a.py": {"summary": {"percent_covered": 100.0}}}}
+    job.base = run.Baseline(workspace.TestRun(True, cov, ""), frozenset(), [other])
+    job.ws = SimpleNamespace(name="demo", root=tmp_path)
+    assert run._candidates(job) == [other]
 
 
 def test_a_second_plan_item_waits_while_one_is_proposed(tmp_path, monkeypatch):
