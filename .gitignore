@@ -11,3 +11,6 @@ build/
 .claude/worktrees/
 lean/.lake/
 .hypothesis/
+
+# plans, reviews and trial-run logs: local only
+docs/archive/
