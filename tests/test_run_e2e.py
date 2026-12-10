@@ -1133,3 +1133,81 @@ def test_a_merge_whose_sha_cannot_be_fetched_is_recorded_with_an_empty_sha(tmp_p
     assert run._settle_branch(job, "lint:x") is True
     assert job.state.status("demo", "lint:x") == "merged"
     assert job.state.merges("demo") == [("lint:x", 7, "")]  # reverts.check backfills it
+
+
+def plan_push(tmp_path, monkeypatch):
+    files = {
+        "demo.py": CLAMP,
+        "tests/test_demo.py": CLAMP_TEST,
+        "PLAN.md": f"## Bugs\n\n- [ ] {PLAN_ITEM}\n",
+    }
+    src = make_repo(tmp_path, monkeypatch, files)
+    fake_llm(monkeypatch, [FIX + bug_test("assert clamp(11, 0, 10) == 10")])
+    return src, FakeGh(monkeypatch), run.State(Path(":memory:"))
+
+
+def test_a_plan_pr_is_opened_not_merged_and_told_once(tmp_path, monkeypatch):
+    src, gh, state = plan_push(tmp_path, monkeypatch)
+    first = push_run(src, state)
+    [fp] = [r["fp"] for r in state.rows()]
+    [pr] = gh.prs.values()
+    assert pr["state"] == "OPEN" and state.status("demo", fp) == "proposed"
+    assert state.merged_today() == 0 and first.merged == []
+    assert any(o.startswith("demo: PR #1 waits for your merge: ") for o in first.owner)
+    assert first.new_notes
+    second = push_run(src, state)  # not taken again, not told again
+    assert len(gh.prs) == 1 and state.status("demo", fp) == "proposed"
+    assert not any("waits for your merge" in o for o in second.owner)
+
+
+def test_an_owner_merged_plan_pr_is_recorded_as_merged(tmp_path, monkeypatch):
+    src, gh, state = plan_push(tmp_path, monkeypatch)
+    push_run(src, state)
+    [fp] = [r["fp"] for r in state.rows()]
+    gh.prs[run._branch_of(fp)]["state"] = "MERGED"
+    (src / "PLAN.md").write_text(f"## Bugs\n\n{TODAY_TICK}{PLAN_ITEM}\n")  # ticked on main
+    git(src, "commit", "-qam", "tick")
+    git(src, "push", "-q", "origin", "main")
+    push_run(src, state)
+    assert state.status("demo", fp) == "merged" and state.merges("demo")[0][1] == 1
+
+
+def test_a_plan_pr_the_owner_closed_parks_the_finding(tmp_path, monkeypatch):
+    src, gh, state = plan_push(tmp_path, monkeypatch)
+    push_run(src, state)
+    [fp] = [r["fp"] for r in state.rows()]
+    gh.prs[run._branch_of(fp)]["state"] = "CLOSED"
+    push_run(src, state)
+    assert state.status("demo", fp) == "parked"
+
+
+def test_a_failed_gh_call_leaves_a_proposed_finding_alone(tmp_path, monkeypatch):
+    def down(ws, branch):
+        raise workspace.WorkspaceError("gh pr list exit 1")
+
+    job, _ = settle_job(tmp_path, monkeypatch, down, lambda ws, pr: "x")
+    job.state.set("demo", "plan:1", status="proposed", pr=3)
+    monkeypatch.setattr(github, "closed_pr", down)
+    job.base = run.Baseline(
+        workspace.TestRun(True, {}, ""), frozenset(), [SimpleNamespace(fingerprint="plan:1")]
+    )
+    run.park_closed_proposals(job)
+    assert job.state.status("demo", "plan:1") == "proposed"
+
+
+def test_a_vanished_proposed_finding_gets_its_open_pr_closed(tmp_path, monkeypatch):
+    job, abandoned = settle_job(tmp_path, monkeypatch, lambda ws, b: None, lambda ws, pr: "x")
+    job.state.set("demo", "plan:1", status="proposed", pr=3, issue=5)
+    monkeypatch.setattr(github, "close_issue", lambda ws, n, why: True)
+    monkeypatch.setattr(run, "lint", lambda ws, *p: [])
+    job.base = run.Baseline(workspace.TestRun(True, {}, ""), frozenset(), [])
+    run.close_vanished(job)
+    assert run._branch_of("plan:1") in abandoned
+
+
+def test_a_second_plan_item_waits_while_one_is_proposed(tmp_path, monkeypatch):
+    job = SimpleNamespace(ws=SimpleNamespace(name="demo"), state=run.State(Path(":memory:")))
+    job.state.set("demo", "plan:1", status="proposed", pr=3)
+    other = kind_finding("plan", "other")
+    job.base = SimpleNamespace(findings=[other])
+    assert run._candidates(job) == []

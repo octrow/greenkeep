@@ -242,6 +242,7 @@ Module: `run`, `core`, `findings`, `deps`, `ready`, `plan`, `workspace`
 Decides: what goes to the owner once instead of becoming a finding.
 Notes: no LICENSE-like file; no `README.md`.
 Branches: push → once per note (mark `told:<repo>:<note>`, set before the digest is sent); dry run → every time.
+After the repo's work (push), each `proposed` plan PR is said once the same way: "<repo>: PR #N waits for your merge: <title>" in "Needs you", and `new_notes` is set.
 Module: `run`, `ready`
 
 ### 13. Work order
@@ -283,7 +284,7 @@ Module: `run`, `kinds`, `state`
 
 Decides: the public record for the finding.
 Branches: push and no issue in state → `gh issue create` with label `greenkeep`; else reuse; dry run → none.
-Closing (push, right after the baseline, before the cool-down filter): an open or parked finding with an issue that the baseline no longer reports → `gh issue close` with a comment, the issue is cleared in state; a merged PR of its branch (a killed run) is recorded as the finding's merge (a failed `gh` call leaves the finding and its issue alone this run; a failed sha lookup stores an empty sha, which step 9 backfills); otherwise the open PR, if a killed run left one, is closed and the branch deleted. Outside a boost, a finding only the boost rules report (the repo's config does not select them) is closed too, with its own comment: it is not worked until the next boost; the finding stays in state and gets a new issue then. A `plan:` finding comes from the baseline, so it is closed once its item is ticked, removed or reworded. Kept: `bug:` (never in a baseline); `untested:` when coverage was not measured; `vuln:`/`outdated:` unless the same package has a newer finding (a failed pip-audit or PyPI call reports nothing). Otherwise the merged PR's "Closes #N" closes it.
+Closing (push, right after the baseline, before the cool-down filter): an open or parked finding with an issue that the baseline no longer reports → `gh issue close` with a comment, the issue is cleared in state; a merged PR of its branch (a killed run) is recorded as the finding's merge (a failed `gh` call leaves the finding and its issue alone this run; a failed sha lookup stores an empty sha, which step 9 backfills); otherwise the open PR, if a killed run left one, is closed and the branch deleted. Outside a boost, a finding only the boost rules report (the repo's config does not select them) is closed too, with its own comment: it is not worked until the next boost; the finding stays in state and gets a new issue then. A `plan:` finding comes from the baseline, so it is closed once its item is ticked, removed or reworded. Kept: `bug:` (never in a baseline); `untested:` when coverage was not measured; `vuln:`/`outdated:` unless the same package has a newer finding (a failed pip-audit or PyPI call reports nothing). Otherwise the merged PR's "Closes #N" closes it. A `proposed` finding is settled the same way: its PR merged by the owner → `merged` with PR and sha; the item vanished with the PR open → the PR is closed and the branch deleted. A `proposed` finding the baseline still reports whose PR the owner closed unmerged → `parked` (one `gh` call per proposed finding; a failed call changes nothing this run; rewording the item brings it back).
 Then a parked finding whose issue is still open (parked before ADR 0004, or its closing failed) → label `greenkeep-gave-up`, `gh issue close` with a comment, the issue is cleared, the finding stays parked (`close_parked`).
 
 Before closing (push and dry run): a parked finding the baseline still reports, whose file a commit changed since the HEAD it was parked at (`git diff --quiet <parked_head> HEAD -- <path>` exits 1) → status `open`, attempts 0 (`revive_parked`). A finding parked before heads were kept is stamped with today's HEAD. A head missing from the clone (exit 128) → stays parked.
@@ -336,6 +337,7 @@ Branches:
 - push → force-push, reuse an open PR on that branch or create one, `gh pr merge --squash --delete-branch`; refused → poll `mergeStateStatus` while UNKNOWN (10 × 3 s); BLOCKED → `gh pr checks --watch --required --fail-fast` (30 min), asked again every 3 s (10 times) while gh says "no required checks reported" (a ruleset's checks appear seconds after the PR); then merge once more; still refused but `gh pr view` says MERGED → merged;
 - dry run → local commit only, diff to the log.
 State: `merged`, PR, merge sha. One merge per repo per run: the baseline is stale after it.
+A `plan` finding (`Plan.merges = False`) in push mode stops after the PR: no merge, state `proposed` with the PR, no "Merged" line, no budget spent; the owner merges (ADR 0006). While one is `proposed`, no other `plan` finding of the repo is attempted.
 Fails: a merge still refused (conflict, behind, a required review, red CI) or a gh/git error → an attempt, the change is made again next attempt; the clone's HEAD stays on the fix commit until the next reset, and the PR and its branch stay open, also once the finding parks (#23, #25); a `ValueError` from gh output → run-level (step 24), nothing counted.
 Killed in the middle (`--stop`, a reboot): the branch is `greenkeep/<sha1 of the fingerprint>`, one per finding, and state records nothing until the merge is done, so the next run starts the finding over:
 - after the push and PR creation, before the merge → the finding is still open, its plan issue is reused (state), the branch is force-pushed, the open PR on that branch is reused (no second one), merged, recorded once;
@@ -400,7 +402,7 @@ Module: `digest`, `cli`, `state`, `backup`
 ### Output
 
 GitHub: plan issues, squash-merged fix PRs, merged Dependabot PRs, `greenkeep-gave-up` labels on closed issues.
-`~/.local/share/greenkeep/state.db`: `finding` rows (status open/merged/parked/reverted, attempts, issue, PR, sha, parked_head) and `mark` rows (run, unreached, config-error, unavailable-told, cool-down, hunt, heal, told, dependabot).
+`~/.local/share/greenkeep/state.db`: `finding` rows (status open/proposed/merged/parked/reverted, attempts, issue, PR, sha, parked_head) and `mark` rows (run, unreached, config-error, unavailable-told, cool-down, hunt, heal, told, dependabot).
 `~/.local/state/greenkeep/greenkeep.log`: INFO story plus DEBUG full failures and plans, 5 MB × 4 files.
 Module: `state`, `digest`, `cli`
 

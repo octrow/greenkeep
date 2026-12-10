@@ -142,6 +142,22 @@ def _settle_branch(job: Job, fp: str) -> bool:
     return True
 
 
+def park_closed_proposals(job: Job) -> None:
+    """A plan PR the owner closed without merging: the finding is parked (rewrite the item
+    to bring it back). A failed gh changes nothing this run."""
+    current = {f.fingerprint for f in job.base.findings}
+    for fp, pr, _ in job.state.proposed(job.ws.name):
+        if fp not in current:
+            continue  # close_vanished settles it
+        try:
+            closed = github.closed_pr(job.ws, _branch_of(fp))
+        except WorkspaceError as exc:
+            log.warning("%s: cannot ask GitHub about PR #%s: %s", job.ws.name, pr, exc)
+            continue
+        if closed:
+            job.state.set(job.ws.name, fp, status="parked")
+
+
 def close_parked(job: Job) -> None:
     """Close the issues still open for parked findings: those parked before ADR 0004, and
     those whose closing failed (offline). The finding stays parked."""
@@ -354,6 +370,12 @@ def _land(job: Job, fix: Fix) -> None:
     # what greenkeep itself changed (a ticked plan item) goes in the same commit
     extra = kind_of(fix.finding).finish(job, fix.finding)
     branch = commit(job.ws, replace(fix, paths=[*fix.paths, *extra]))
+    kind = kind_of(fix.finding)
+    if job.opts.push and not kind.merges:  # the owner merges (ADR 0006)
+        pr = github.publish(job.ws, branch, fix.finding.title, fix.describe(), merge_it=False)
+        job.state.set(job.ws.name, fix.finding.fingerprint, status="proposed", pr=pr)
+        append("proposed", {"finding": fix.finding.title, "model": fix.change.model, "pr": pr})
+        return
     if job.opts.push:
         pr = github.publish(job.ws, branch, fix.finding.title, fix.describe())
         try:
@@ -425,10 +447,13 @@ def redact(text: str, secrets: list[str]) -> str:
 
 
 def _candidates(job: Job) -> list[Finding]:
+    # one owner-merged PR at a time per repo: ticks collide in PLAN.md, no batch of PRs
+    waiting = bool(job.state.proposed(job.ws.name))
     return [
         f
         for f in job.base.findings
         if job.state.is_workable(job.ws.name, f.fingerprint)
+        and not (waiting and not kind_of(f).merges)
         and not is_vendored(job.ws.root, f.path)
         and kind_of(f).attemptable(job, f)
     ]
@@ -536,6 +561,16 @@ def _tell_owner(ws: Workspace, state: State, digest: Digest) -> None:
             state.set_mark(key, date.today().isoformat())
 
 
+def _tell_proposed(ws: Workspace, state: State, digest: Digest) -> None:
+    """A plan PR waiting for the owner's merge is said once, the day it is opened."""
+    for _, pr, title in state.proposed(ws.name):
+        key = f"told:{ws.name}:PR #{pr} waits for your merge"
+        if not state.mark(key):
+            digest.owner.append(f"{ws.name}: PR #{pr} waits for your merge: {title}")
+            digest.new_notes = True
+            state.set_mark(key, date.today().isoformat())
+
+
 def run_repo(target: Target, opts: Options, state: State, digest: Digest) -> None:
     """One repo's run: the unit of work, one wide event."""
     with wide("repo_run", ref=f"{RUN_ID}:{target.name}", repo=target.name, push=opts.push) as ev:
@@ -607,6 +642,8 @@ def _tend(
         base = replace(base, findings=[f for f in base.findings if kind_of(f).exempt_from_budget])
     if base.findings or not cooling:
         _work_repo(Job(ws, base, opts, state, digest), target.hunt and not cooling)
+    if opts.push:
+        _tell_proposed(ws, state, digest)
     dependabot.merge_safe(ws, opts, state, digest, base.tests.cov)  # greenkeep's own fixes go first
 
 
@@ -615,6 +652,7 @@ def _upkeep(job: Job) -> None:
     if not job.opts.push:  # a dry run tells, but does not remember it told
         job.digest.owner += [f"{job.ws.name}: {note}" for note in ready.owner_notes(job.ws.root)]
         return
+    park_closed_proposals(job)
     close_vanished(job)
     close_parked(job)
     _tell_owner(job.ws, job.state, job.digest)

@@ -20,3 +20,7 @@ Not taken: everything outside a bugs section (plans, features, ideas, risks), it
 - Only checkbox items (`- [ ]`) are read; tables and numbered lists are not.
 - One tick means one fixed bug, which is why an item with several bugs in it is not taken.
 - A parked plan item, like a parked hunted bug, does not count toward the repo's cool-down: it says the claim was wrong, not that the repo is broken.
+
+## Plan PRs wait for the owner (2026-12-11)
+
+For the first weeks a `plan` finding in push mode gets its branch pushed and its PR opened, but greenkeep does not merge it: the owner does. This departs from ADR 0004. The reason: in the second dry run of 2026-12-11 the agent chose a design rule on its own (PLAN.md P5). The finding has status `proposed` until the owner merges (then `merged`) or closes the PR (then `parked`). Going back to auto-merge is one line: `Plan.merges = True`.

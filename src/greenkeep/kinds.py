@@ -105,6 +105,7 @@ class Kind(ABC):
     exempt_from_budget = False
     retries = True  # False: the same input gives the same failure, a retry only costs time
     escalates = True  # parked: the agent gets one more try before greenkeep gives up
+    merges = True  # False: in push mode the PR is opened and the owner merges it
 
     @abstractmethod
     def priority(self, f: Finding) -> int:
@@ -471,6 +472,7 @@ class Plan(Bug):
         f"{Bug.gate_note} PLAN.md must not be edited by the change; "
         "greenkeep ticks the item itself."
     )
+    merges = False  # ADR 0006: plan PRs wait for the owner; True brings auto-merge back
 
     def priority(self, f: Finding) -> int:
         return PLAN

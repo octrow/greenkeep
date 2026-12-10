@@ -102,8 +102,14 @@ class State:
         """(fingerprint, issue) of every finding still waiting with an issue open for it."""
         return self.db.execute(
             "SELECT fp, issue FROM finding WHERE repo=? AND issue IS NOT "
-            "NULL AND status IN ('open', 'parked')",
+            "NULL AND status IN ('open', 'parked', 'proposed')",
             (repo,),
+        ).fetchall()
+
+    def proposed(self, repo: str) -> list[tuple[str, int | None, str]]:
+        """(fingerprint, PR, title) of the plan PRs the owner has not merged yet."""
+        return self.db.execute(
+            "SELECT fp, pr, title FROM finding WHERE repo=? AND status='proposed'", (repo,)
         ).fetchall()
 
     def parked_issues(self, repo: str) -> list[tuple[str, int]]:

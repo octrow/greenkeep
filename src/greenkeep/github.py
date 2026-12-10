@@ -93,6 +93,15 @@ def abandon(ws: Workspace, branch: str) -> bool:
 def merged_pr(ws: Workspace, branch: str) -> int | None:
     """The PR GitHub merged from this branch, or None when there is none; a failed gh
     raises WorkspaceError (that is not "none")."""
+    return _pr_in_state(ws, branch, "merged")
+
+
+def closed_pr(ws: Workspace, branch: str) -> int | None:
+    """The PR closed without a merge from this branch, or None; a failed gh raises."""
+    return _pr_in_state(ws, branch, "closed")
+
+
+def _pr_in_state(ws: Workspace, branch: str, state: str) -> int | None:
     out = sh(
         [
             "gh",
@@ -101,7 +110,7 @@ def merged_pr(ws: Workspace, branch: str) -> int | None:
             "--head",
             branch,
             "--state",
-            "merged",
+            state,
             "--json",
             "number",
             "--jq",
@@ -182,8 +191,9 @@ def ci_not_started(ws: Workspace, sha: str) -> bool:
     )
 
 
-def publish(ws: Workspace, branch: str, title: str, body: str) -> int:
-    """Push the branch, open the PR (or reuse one a failed run left) and squash-merge it.
+def publish(ws: Workspace, branch: str, title: str, body: str, *, merge_it: bool = True) -> int:
+    """Push the branch, open the PR (or reuse one a failed run left) and, unless `merge_it`
+    is False (the owner merges), squash-merge it.
 
     Idempotent: the branch lives in greenkeep's own namespace, so a stale one from an
     earlier failed publish is simply overwritten.
@@ -223,7 +233,8 @@ def publish(ws: Workspace, branch: str, title: str, body: str) -> int:
             )
         )
     )
-    merge(ws, pr)
+    if merge_it:
+        merge(ws, pr)
     return pr
 
 
