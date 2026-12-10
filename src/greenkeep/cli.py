@@ -9,15 +9,32 @@ from __future__ import annotations
 import argparse
 import fcntl
 import logging
+import subprocess
+import sys
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from time import monotonic
 
+from claude_cli import NotLoggedInError
+
 from . import backup, llm
-from .config import DEFAULT_BUDGET, PAUSE_FILE, Config, ConfigError, Target, load, paused
+from .config import (
+    BOOST_FILE,
+    DEFAULT_BOOST_BUDGET,
+    DEFAULT_BUDGET,
+    PAUSE_FILE,
+    Config,
+    ConfigError,
+    Target,
+    load,
+    next_local,
+    parse_hhmm,
+    paused,
+    write_boost,
+)
 from .core import DEFAULT_MODEL, DEFAULT_REVIEW_MODEL, Options
 from .digest import Digest, send
 from .llm import unavailable
@@ -35,6 +52,7 @@ PROBLEM_CHARS = 200
 RUN_DEADLINE = timedelta(hours=3)
 UNREACHED = "unreached"  # the mark naming the repos the last run did not get to
 RUN_LOCK = DEFAULT_DB.with_name("run.lock")
+UNIT = "greenkeep.service"  # the scheduled run: --boost starts it, --stop stops it
 UNAVAILABLE_TOLD = "unavailable-told"  # the mark: the day the owner last heard Claude is out
 
 
@@ -51,6 +69,13 @@ def _run_lock() -> Generator[bool]:
             yield False
         else:
             yield True
+
+
+def _hhmm(text: str) -> time:
+    try:
+        return parse_hhmm(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -73,7 +98,19 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         action="store_true",
         help="keep the throwaway clones (the next run a day later removes them)",
     )
-    return p.parse_args(argv)
+    p.add_argument(
+        "--boost",
+        type=_hhmm,
+        metavar="HH:MM",
+        help="boost until the next HH:MM (with --budget N) and start the scheduled run now",
+    )
+    p.add_argument("--stop", action="store_true", help="pause and stop the scheduled run now")
+    a = p.parse_args(argv)
+    if a.boost and a.stop:
+        p.error("--boost and --stop cannot go together")
+    if (a.boost or a.stop) and (a.repos or a.push):
+        p.error("--boost and --stop take no repos and no --push")
+    return a
 
 
 def _setup_logging(scheduled: bool = False) -> None:
@@ -145,7 +182,11 @@ def _run_all(targets: list[Target], opts: Options, state: State, scheduled: bool
             first = (str(exc).splitlines() or [type(exc).__name__])[0][:PROBLEM_CHARS]
             if unavailable(exc):  # every later repo would hit the same wall
                 log.warning("%s: %s; run stopped, the next hourly run tries again", t.name, exc)
-                digest.problems.append(f"Claude unavailable at {t.name}, run stopped: {first}")
+                # a usage limit passes by itself; a dead login waits for the owner
+                if isinstance(exc, NotLoggedInError):
+                    digest.owner.append(f"Claude is logged out (seen at {t.name}): log in")
+                else:
+                    digest.problems.append(f"Claude unavailable at {t.name}, run stopped: {first}")
                 digest.limited = True
                 unreached = [u.name for u in order[i:]]  # the next run starts with these
                 break
@@ -164,8 +205,46 @@ def _backup(state: State, checkout: Path, digest: Digest) -> None:
         digest.problems.append(f"state backup failed: {str(exc).splitlines()[0][:PROBLEM_CHARS]}")
 
 
+def _now() -> datetime:
+    return datetime.now().astimezone()
+
+
+def _systemctl(*args: str) -> int:
+    """The scheduled run's unit through systemd; on failure say what to run by hand."""
+    cmd = ["systemctl", "--user", *args, UNIT]
+    try:
+        code = subprocess.run(cmd, check=False).returncode
+    except OSError as exc:
+        print(f"greenkeep: cannot run systemctl: {exc}", file=sys.stderr)
+        code = 1
+    if code:
+        print(f"greenkeep: failed; run by hand: {' '.join(cmd)}", file=sys.stderr)
+    return code
+
+
+def _control(a: argparse.Namespace) -> int:
+    """--boost: write the BOOST file, lift the pause, start the run. --stop: pause, then stop
+    it, or the hourly timer would start it again. Neither runs greenkeep itself or locks."""
+    if a.stop:
+        PAUSE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        PAUSE_FILE.touch()
+        code = _systemctl("stop")
+        print(f"paused; to resume remove {PAUSE_FILE} or run greenkeep --boost HH:MM")
+        return code
+    cfg = _config()
+    budget = a.budget if a.budget is not None else cfg.boost_budget if cfg else DEFAULT_BOOST_BUDGET
+    until = next_local(a.boost, _now())
+    write_boost(BOOST_FILE, until, budget)
+    PAUSE_FILE.unlink(missing_ok=True)  # a start means "not paused"
+    code = _systemctl("start", "--no-block")
+    print(f"boost until {until.isoformat(timespec='minutes')}, budget {budget}")
+    return code
+
+
 def main(argv: list[str] | None = None) -> int:
     a = _parse_args(argv)
+    if a.boost or a.stop:
+        return _control(a)
     _setup_logging(a.push and not a.repos)
     if paused():
         log.info("paused: %s exists", PAUSE_FILE)

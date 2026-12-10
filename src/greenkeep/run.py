@@ -111,6 +111,7 @@ def close_vanished(job: Job) -> None:
             why = "greenkeep no longer finds this, closing."
         else:
             continue
+        github.abandon(job.ws, _branch_of(fp))  # a PR a killed run left open would hang
         if github.close_issue(job.ws, issue, why):
             bump("closed_issues")
             job.state.set(job.ws.name, fp, issue=None)
@@ -195,8 +196,12 @@ def gate(job: Job, f: Finding) -> list[str]:
     return paths
 
 
+def _branch_of(fingerprint: str) -> str:
+    return "greenkeep/" + hashlib.sha1(fingerprint.encode()).hexdigest()[:10]
+
+
 def _branch(f: Finding) -> str:
-    return "greenkeep/" + hashlib.sha1(f.fingerprint.encode()).hexdigest()[:10]
+    return _branch_of(f.fingerprint)
 
 
 @dataclass(frozen=True)
@@ -529,7 +534,10 @@ def _tend(
         if repair.heal(ws, tests, opts, state, digest):
             return  # merged: the next run works the repo on a green suite
         add(outcome="baseline_red", tests_tail=tests.output[-FEEDBACK_CHARS:])
-        digest.problems.append(f"{ws.name}: baseline tests are red in a clean clone")
+        # nothing later fixes it: the heal tried once for this commit; only the owner can
+        digest.owner.append(
+            f"{ws.name}: baseline tests are red in a clean clone, and the heal did not fix them"
+        )
         return
     if opts.push:
         github.ensure_labels(ws)

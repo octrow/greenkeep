@@ -83,7 +83,7 @@ greenkeep --push                             # the scheduled run, over the repos
 
 A run makes at most one fix per repo, so run it on a schedule. State lives in `~/.local/share/greenkeep/state.db`. A dry run never writes it. Logs: [docs/configuration.md](docs/configuration.md#logs).
 
-Config file, systemd timer, Telegram digest, pause and dashboard: [docs/configuration.md](docs/configuration.md).
+Config file, systemd timer, Telegram digest, pause, `greenkeep --boost HH:MM` and `--stop` (start a boosted run now, stop one) and dashboard: [docs/configuration.md](docs/configuration.md).
 
 ## What a repo needs
 

@@ -1,5 +1,7 @@
 # The Claude Code login pays only in its hours
 
+> Replaced by ADR 0007: on the server both routes billed the same personal account, so these hours never chose who pays. `login_hours` itself still works as described.
+
 This narrows the routing part of ADR 0003. Claude calls stay `claude -p` with pinned models and read-only tools; what changes is which account pays.
 
 The owner's Team seat may be used only right before its weekly limits reset: Thursday 21:00 to Friday 03:00, Almaty time (owner, 2026-11-05). The rest of the week greenkeep runs on the owner's personal Pro, which OmniRoute holds as its `claude` connection. So the config takes `login_hours = "Thu 21:00 - Fri 03:00"`: inside those hours a call is direct and the Claude Code login pays; outside them it goes through `omniroute run claude` with the model as `claude/<model>`. The `claude/` prefix pins OmniRoute's `claude` connection; a bare `claude-sonnet-*` there went to a free combo (ADR 0003). Without `login_hours` every call is direct, as before, so other users need no OmniRoute.

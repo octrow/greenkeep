@@ -33,19 +33,22 @@ class Digest:
     def text(self, budget_left: int) -> str:
         # one account runs out of Actions minutes for all its private repos: one line
         billing = f"CI does not start (GitHub Actions billing): {', '.join(self.billing)}"
-        problems = [*self.problems, *([billing] if self.billing else [])]
+        needs = [*self.owner, *([billing] if self.billing else [])]
         lines = [
             (
                 f"greenkeep: {len(self.merged)} merged, {len(self.parked)} parked, "
-                f"{len(problems)} problems; budget left today: {budget_left}"
+                f"{len(self.problems)} problems"
+                + (f", {len(needs)} need you" if needs else "")
+                + f"; budget left today: {budget_left}"
                 + (f"; took {self.minutes} min" if self.minutes else "")
             )
         ]
+        # what only the owner can do goes first
         for title, items in (
+            ("Needs you", needs),
             ("Merged", self.merged),
             ("Gave up", self.parked),
-            ("Needs you", self.owner),
-            ("Problems", problems),
+            ("Problems", self.problems),
         ):
             if items:
                 lines += ["", f"{title}:", *(f"• {i}" for i in items)]

@@ -103,7 +103,21 @@ def test_claude_unavailable_stops_the_run_and_leaves_the_day_open(monkeypatch, e
         State(Path(":memory:")),
     )
     assert seen == ["a"]
-    assert digest.limited and len(digest.problems) == 1
+    assert digest.limited and len(digest.problems) + len(digest.owner) == 1
+
+
+def run_stopped_by(monkeypatch, error) -> Digest:
+    monkeypatch.setattr(cli, "run_repo", lambda *_: (_ for _ in ()).throw(error))
+    return cli._run_all(
+        [Target("octrow/a")], Options(False, 3, None, False, None), State(Path(":memory:"))
+    )
+
+
+def test_a_logged_out_claude_needs_the_owner_but_a_usage_limit_passes_by_itself(monkeypatch):
+    out = run_stopped_by(monkeypatch, NotLoggedInError("Not logged in"))
+    assert out.limited and out.problems == [] and "log in" in out.owner[0]
+    limit = run_stopped_by(monkeypatch, UsageLimitError("claude hit a usage/rate limit"))
+    assert limit.limited and limit.owner == [] and "Claude unavailable at a" in limit.problems[0]
 
 
 def test_a_boost_runs_again_on_a_day_already_done(monkeypatch, tmp_path):
@@ -209,6 +223,15 @@ def test_claude_out_for_the_day_is_told_once_not_every_hour(monkeypatch, tmp_pat
     for _ in range(2):
         scheduled_main(monkeypatch, tmp_path, sent, run_all=lambda *_: stopped)
     assert len(sent) == 1 and "Claude unavailable" in sent[0]
+
+
+def test_a_dead_login_is_told_once_a_day_too(monkeypatch, tmp_path):
+    # the login item now sits in "Needs you"; the once-a-day rule still keys on `limited`
+    stopped = Digest(limited=True, owner=["Claude is logged out (seen at a): log in"])
+    sent = []
+    for _ in range(2):
+        scheduled_main(monkeypatch, tmp_path, sent, run_all=lambda *_: stopped)
+    assert len(sent) == 1 and sent[0].splitlines()[2] == "Needs you:"
 
 
 def test_a_stopped_run_that_merged_something_is_still_told(monkeypatch, tmp_path):

@@ -6,15 +6,21 @@ Lives outside any repo (`~/.config/greenkeep/config.toml`): it names private rep
 
 from __future__ import annotations
 
+import logging
 import re
 import tomllib
-from dataclasses import dataclass
-from datetime import date, datetime
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
+
+log = logging.getLogger("greenkeep")
 
 CONFIG_DIR = Path.home() / ".config/greenkeep"
 CONFIG_FILE = CONFIG_DIR / "config.toml"
 PAUSE_FILE = CONFIG_DIR / "PAUSE"
+# `greenkeep --boost` writes it: the end time with its offset and the budget, one line. While
+# the time is ahead it overrides boost_until / boost_budget; config.toml is never rewritten
+BOOST_FILE = CONFIG_DIR / "BOOST"
 DEFAULT_BUDGET = 3
 DEFAULT_WEEKEND_BUDGET = 1
 DEFAULT_BOOST_BUDGET = 15
@@ -87,6 +93,10 @@ def load(path: Path = CONFIG_FILE) -> Config:
         data = tomllib.loads(path.read_text())
     except (OSError, tomllib.TOMLDecodeError) as exc:
         raise ConfigError(f"cannot read {path}: {exc}") from exc
+    return _with_boost(_load_config(data, path))
+
+
+def _load_config(data: dict, path: Path) -> Config:
     return Config(
         _repo_targets(data, path),
         int(data.get("budget", DEFAULT_BUDGET)),
@@ -96,6 +106,49 @@ def load(path: Path = CONFIG_FILE) -> Config:
         _login_hours(data, path),
         Path(data["backup"]).expanduser() if isinstance(data.get("backup"), str) else None,
     )
+
+
+def _with_boost(cfg: Config) -> Config:
+    """The BOOST file wins over the config while its end is ahead; an expired or unreadable
+    one is ignored (unreadable: a warning, never a failed run)."""
+    try:
+        text = BOOST_FILE.read_text()
+    except FileNotFoundError:
+        return cfg
+    except OSError as exc:
+        log.warning("cannot read %s: %s", BOOST_FILE, exc)
+        return cfg
+    try:
+        end, budget = text.split()
+        until = datetime.fromisoformat(end)
+        if until.tzinfo is None:
+            raise ValueError("no UTC offset")
+        boost_budget = int(budget)
+    except ValueError as exc:
+        log.warning("ignoring %s: %s", BOOST_FILE, exc)
+        return cfg
+    if datetime.now(UTC) >= until:
+        return cfg
+    return replace(cfg, boost_until=until, boost_budget=boost_budget)
+
+
+def write_boost(path: Path, until: datetime, budget: int) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"{until.isoformat()} {budget}\n")
+
+
+def parse_hhmm(text: str) -> time:
+    """`03:00` -> time(3, 0); ValueError for anything else."""
+    if not re.fullmatch(r"\d{1,2}:\d{2}", text):
+        raise ValueError(f"not a time like 03:00: {text}")
+    return time.fromisoformat(text.zfill(5))
+
+
+def next_local(at: time, now: datetime) -> datetime:
+    """The next time the clock shows `at` in now's zone: today if still ahead, else tomorrow."""
+    # ponytail: the offset of `now` is kept; across a DST change the end is an hour off
+    end = now.replace(hour=at.hour, minute=at.minute, second=0, microsecond=0)
+    return end if end > now else end + timedelta(days=1)
 
 
 def _repo_targets(data: dict, path: Path) -> list[Target]:

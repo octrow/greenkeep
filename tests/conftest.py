@@ -15,3 +15,9 @@ def git_identity(monkeypatch):
 def own_run_lock(monkeypatch, tmp_path):
     """`greenkeep --push` takes a lock: never the owner's, and never another test worker's."""
     monkeypatch.setattr("greenkeep.cli.RUN_LOCK", tmp_path / "run.lock")
+
+
+@pytest.fixture(autouse=True)
+def own_boost_file(monkeypatch, tmp_path):
+    """`config.load` reads the BOOST file: never the owner's."""
+    monkeypatch.setattr("greenkeep.config.BOOST_FILE", tmp_path / "BOOST")

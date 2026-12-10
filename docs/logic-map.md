@@ -90,6 +90,8 @@ All entry points call `cli.main`. They differ in defaults.
 | CLI `greenkeep --push` | config | yes | config | from config | also a scheduled run: once-a-day guard, `record_run` |
 | CLI `greenkeep` | config | no (dry run) | config | from config | see "Dry run" below |
 | CLI `greenkeep owner/name …` | named; config entry kept if listed | flag | `--budget` or the config's; **3** if the config does not load | from config, if it loads | no once-a-day guard; push mode counts today's merges of every repo against the budget |
+| CLI `greenkeep --boost HH:MM [--budget N]` | none | no run here | n/a | writes the BOOST file | step 0 |
+| CLI `greenkeep --stop` | none | no run here | n/a | leaves BOOST alone | step 0 |
 | dashboard "Dry run now" | config | no | config | from config | `uv run --project <checkout> greenkeep`; does nothing while PAUSE exists |
 | dashboard "Run with options…" | dialog (empty: config) | dialog switch (a push asks for confirmation first) | dialog (empty: config) | from config | the same command with the CLI flags; models prefilled with the CLI defaults; `--keep` is a checkbox; push with no repos is a scheduled run: after the day's run it exits with a DEBUG line only, so the dialog shows a notice for it (#26) |
 
@@ -103,6 +105,16 @@ Module: `cli`, `ui`, `config`
 
 ## Steps
 
+### 0. Start now, stop now
+
+Decides: nothing about a run; it is the owner's switch for the scheduled run, outside the flow. `--boost` and `--stop` stand alone: with each other, repos or `--push` → argparse error.
+Branches:
+- `--boost HH:MM [--budget N]` → the next such local time (today if still ahead, else tomorrow) and the budget (`--budget`, else the config's `boost_budget`, else 15) go into `~/.config/greenkeep/BOOST` as one line, `<ISO time with offset> <budget>`; PAUSE is removed if there; `systemctl --user start --no-block greenkeep.service` starts the scheduled run at once. greenkeep does not run in this process and takes no lock. A scheduled run reads BOOST in `config.load`: its time still ahead overrides `boost_until` and `boost_budget` of config.toml (which greenkeep never rewrites); an expired file is ignored, an unreadable one is ignored with a warning;
+- `--stop` → PAUSE is created first (or the hourly timer would start the run again), then `systemctl --user stop greenkeep.service` (waits until stopped); BOOST stays (it expires by itself); one line says how to resume: remove PAUSE or run `--boost`.
+Fails: systemctl missing or failing → the command to run by hand on stderr, exit 1; the files stay as written.
+A `--stop` sends SIGTERM to a run that may be anywhere; what the next run does is in step 21 ("Killed in the middle").
+Module: `cli`, `config`
+
 ### 1. Pause
 
 Decides: whether this run does anything at all.
@@ -110,7 +122,7 @@ Branches:
 - `~/.config/greenkeep/PAUSE` exists → log "paused", exit 0, no digest;
 - `--push` while another `--push` run holds `~/.local/share/greenkeep/run.lock` (`flock`, held for the whole run) → log a warning, exit 0, no digest; a dry run takes no lock;
 - otherwise → go on.
-Only the owner writes the file; the owner or the dashboard deletes it. greenkeep never pauses itself (ADR 0004): a bad merge cools its repo down instead (step 9).
+Only the owner writes the file (`--stop` does it for them); the owner, `--boost` or the dashboard deletes it. greenkeep never pauses itself (ADR 0004): a bad merge cools its repo down instead (step 9).
 Module: `cli`, `config`
 
 ### 2. Once a day
@@ -205,7 +217,7 @@ Branches:
 - `uv sync --all-extras --all-packages`; a test root with its own pyproject syncs there too;
 - suite crashed (`Fatal Python error`, a flaky segfault in Qt tests) → run once more; the log keeps the crash header and the repo's own frames, not library frames;
 - suite red or hangs 30 min, not a crash, a red output with a test count (a hung suite has none: not healed, #27), this HEAD not tried before (mark `heal:<repo>`) and an agent slot left (`MAX_ESCALATIONS`, shared with step 22) → the agent (step 22's model, tools and cleanup) gets the end of the red output. Gate (`repair`): a change exists, no suppressions, no new lint in the changed files, full suite green with at least as many passing tests as passed plus failed before (no deleted or skipped test), the reviewer approves. Passed → commit "fix: make the test suite green again" on `greenkeep/heal-<head>`, publish and merge (push), "Merged" line, the repo stops here and the next run works it green; a refused merge → the PR is closed and its branch deleted (push), the clone goes back to the base branch, the repo falls through (#25). Failed (not unavailable) → HEAD marked, fall through;
-- suite still red → problem line "baseline tests are red", the repo stops here (no Dependabot either);
+- suite still red → "Needs you" line "baseline tests are red in a clean clone, and the heal did not fix them", the repo stops here (no Dependabot either);
 - exit 5 (no tests) → green; coverage still reports never-imported modules at 0% (`--source=.`), which yields `untested` findings.
 Coverage: `coverage run --source=. --omit=tests/*,.venv/*`, pytest-cov and xdist options dropped from the repo's addopts.
 Module: `run`, `workspace`, `repair`
@@ -271,7 +283,7 @@ Module: `run`, `kinds`, `state`
 
 Decides: the public record for the finding.
 Branches: push and no issue in state → `gh issue create` with label `greenkeep`; else reuse; dry run → none.
-Closing (push, right after the baseline, before the cool-down filter): an open or parked finding with an issue that the baseline no longer reports → `gh issue close` with a comment, the issue is cleared in state. Outside a boost, a finding only the boost rules report (the repo's config does not select them) is closed too, with its own comment: it is not worked until the next boost; the finding stays in state and gets a new issue then. A `plan:` finding comes from the baseline, so it is closed once its item is ticked, removed or reworded. Kept: `bug:` (never in a baseline); `untested:` when coverage was not measured; `vuln:`/`outdated:` unless the same package has a newer finding (a failed pip-audit or PyPI call reports nothing). Otherwise the merged PR's "Closes #N" closes it.
+Closing (push, right after the baseline, before the cool-down filter): an open or parked finding with an issue that the baseline no longer reports → `gh issue close` with a comment, the issue is cleared in state; the PR of its branch, if a killed run left one open, is closed and the branch deleted first. Outside a boost, a finding only the boost rules report (the repo's config does not select them) is closed too, with its own comment: it is not worked until the next boost; the finding stays in state and gets a new issue then. A `plan:` finding comes from the baseline, so it is closed once its item is ticked, removed or reworded. Kept: `bug:` (never in a baseline); `untested:` when coverage was not measured; `vuln:`/`outdated:` unless the same package has a newer finding (a failed pip-audit or PyPI call reports nothing). Otherwise the merged PR's "Closes #N" closes it.
 Then a parked finding whose issue is still open (parked before ADR 0004, or its closing failed) → label `greenkeep-gave-up`, `gh issue close` with a comment, the issue is cleared, the finding stays parked (`close_parked`).
 
 Before closing (push and dry run): a parked finding the baseline still reports, whose file a commit changed since the HEAD it was parked at (`git diff --quiet <parked_head> HEAD -- <path>` exits 1) → status `open`, attempts 0 (`revive_parked`). A finding parked before heads were kept is stamped with today's HEAD. A head missing from the clone (exit 128) → stays parked.
@@ -325,6 +337,10 @@ Branches:
 - dry run → local commit only, diff to the log.
 State: `merged`, PR, merge sha. One merge per repo per run: the baseline is stale after it.
 Fails: a merge still refused (conflict, behind, a required review, red CI) or a gh/git error → an attempt, the change is made again next attempt; the clone's HEAD stays on the fix commit until the next reset, and the PR and its branch stay open, also once the finding parks (#23, #25); a `ValueError` from gh output → run-level (step 24), nothing counted.
+Killed in the middle (`--stop`, a reboot): the branch is `greenkeep/<sha1 of the fingerprint>`, one per finding, and state records nothing until the merge is done, so the next run starts the finding over:
+- after the push and PR creation, before the merge → the finding is still open, its plan issue is reused (state), the branch is force-pushed, the open PR on that branch is reused (no second one), merged, recorded once;
+- after GitHub merged, before state was written → the finding is gone from the baseline: step 17 closes its issue; the row stays `open` with no issue and no PR (the merge is not in the digest and not watched by step 9); nothing is worked twice;
+- a PR left open and the finding gone for another reason (the owner fixed it) → step 17 also closes that branch's PR and deletes the branch (`github.abandon`).
 Module: `run`, `github`, `state`
 
 ### 22. Failure
@@ -361,7 +377,7 @@ Module: `dependabot`, `deps`, `github`, `repair`
 
 Decides: what one repo's exception does to the rest of the run.
 Branches:
-- Claude unavailable (step 22) → digest line "Claude unavailable at <repo>, run stopped: <reason>", `limited`, stop; the digest is sent, the day is not marked, the next hourly run tries again; a stopped run with nothing merged and nothing parked is told once a day (mark `unavailable-told`, step 25); the `unreached` mark names this repo and every later one (#21);
+- Claude unavailable (step 22) → `limited`, stop; the line is "Claude unavailable at <repo>, run stopped: <reason>" in "Problems" (a usage limit, an outage: they pass by themselves), but "Claude is logged out (seen at <repo>): log in" in "Needs you" for `NotLoggedInError` (only the owner can log in); the digest is sent, the day is not marked, the next hourly run tries again; a stopped run with nothing merged and nothing parked is told once a day (mark `unavailable-told`, step 25); the `unreached` mark names this repo and every later one (#21);
 - anything else → log the traceback, first line to "Problems", next repo;
 - 3 h into the run (`RUN_DEADLINE`; systemd kills it at 4 h, and a killed run would start over every hour) → no further repo starts: problem line "run stopped after 3 h, not reached: <repos>", mark `unreached` (they go first next run), the day is still marked done.
 Only a scheduled run (push, no repos named) rewrites the `unreached` mark; a run on named repos leaves it, and a dry run writes only its in-memory state (#21).
@@ -371,9 +387,10 @@ Module: `cli`, `run`
 ### 25. Digest
 
 Decides: what the owner hears and whether the day counts as done.
-Text: counts and how long the run took (`took N min`), Merged (own and Dependabot), Gave up (parked), Needs you (owner notes), Problems (plus one line naming the repos whose CI GitHub did not start for billing), Quiet (clean, waiting, cooling), budget left.
+Text, in this order: a header with the counts (`N need you` only when there are any), how long the run took (`took N min`) and the budget left; then Needs you, Merged (own and Dependabot), Gave up (parked), Problems, Quiet (clean, waiting, cooling).
+Routing, by one rule (can greenkeep, a later run or time fix it without the owner? then it is a Problem): "Needs you" holds the readiness notes (step 12), the line naming the repos whose CI GitHub did not start for billing, "baseline tests are red in a clean clone, and the heal did not fix them" (step 10) and "Claude is logged out" (step 24). "Problems" holds cool-downs and reverts (steps 7, 9, 22), "run stopped after 3 h", a usage limit or outage, a repo's crash, "state backup failed". A Dependabot PR that conflicts or fails its checks is not reported in the digest at all (it only reaches the log).
 Branches:
-- push, `limited`, nothing merged and nothing parked, and mark `unavailable-told` is already today → nothing is sent (a dead login lasts for days; the hourly runs would repeat the same line); otherwise that mark is set to today and the digest goes out as below;
+- push, `limited` (a usage limit, an outage or a dead login: the "Needs you" login line does not change this), nothing merged and nothing parked, and mark `unavailable-told` is already today → nothing is sent (a dead login lasts for days; the hourly runs would repeat the same line); otherwise that mark is set to today and the digest goes out as below;
 - push → Telegram if `GREENKEEP_TG_BOT_TOKEN`/`CHAT_ID` are set and the send succeeds, else a desktop notification with the first line only; scheduled, not `limited`, and at least one repo cloned (or no repos) → mark `run` = the day the run started;
 - dry run → the log only.
 A run that cloned no repo (network down after boot or sleep) leaves the day open: the next hourly run tries again.

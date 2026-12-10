@@ -19,5 +19,25 @@ def test_quiet_line_names_only_the_repos_waiting_for_budget():
 def test_repos_whose_ci_github_did_not_start_share_one_problem_line():
     d = Digest(billing=["jobs", "chat-watch"])
     text = d.text(budget_left=1)
-    assert "1 problems" in text
-    assert "• CI does not start (GitHub Actions billing): jobs, chat-watch" in text
+    assert "0 problems, 2 need you" not in text and "1 need you" in text
+    assert "Needs you:\n• CI does not start (GitHub Actions billing): jobs, chat-watch" in text
+    assert "Problems" not in text
+
+
+def test_needs_you_comes_right_after_the_header_and_counts_in_it():
+    d = Digest(
+        merged=["a: fix"],
+        parked=["a: hard"],
+        problems=["a: cool-down until 2026-12-17"],
+        owner=["a: has no LICENSE: pick one"],
+        billing=["a"],
+    )
+    text = d.text(budget_left=2)
+    head, *_ = text.splitlines()
+    assert head == ("greenkeep: 1 merged, 1 parked, 1 problems, 2 need you; budget left today: 2")
+    order = [text.index(t) for t in ("Needs you:", "Merged:", "Gave up:", "Problems:")]
+    assert order == sorted(order) and text.splitlines()[2] == "Needs you:"
+
+
+def test_the_header_has_no_need_you_count_when_nothing_needs_the_owner():
+    assert "need you" not in Digest(problems=["x"]).text(budget_left=1)

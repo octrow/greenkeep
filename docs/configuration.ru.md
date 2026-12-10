@@ -41,9 +41,18 @@ systemctl --user daemon-reload && systemctl --user enable --now greenkeep.timer
 
 Юнит запускает `uv run` из рабочей копии в `~/dev/greenkeep`; для установленной утилиты поставьте `ExecStart=%h/.local/bin/greenkeep --push` и уберите `WorkingDirectory`. Подойдёт и любой другой планировщик: запускайте `greenkeep --push` каждый час с переменными из `~/.config/greenkeep/env` и с `gh`, `claude` и `uv` в `PATH`.
 
+## Запустить и остановить сейчас
+
+```bash
+greenkeep --boost 03:00 [--budget 15]   # буст до ближайших 03:00 и запуск прогона сейчас
+greenkeep --stop                        # пауза и остановка идущего прогона
+```
+
+`--boost` пишет `~/.config/greenkeep/BOOST` (время конца со смещением и бюджет, одна строка); пока это время впереди, файл перекрывает `boost_until` и `boost_budget` из config.toml, который greenkeep не переписывает. Без `--budget` берётся `boost_budget`. Он удаляет PAUSE и выполняет `systemctl --user start --no-block greenkeep.service`. `--stop` сначала создаёт PAUSE (иначе часовой таймер снова запустит прогон), потом `systemctl --user stop greenkeep.service`. Продолжить: удалить `~/.config/greenkeep/PAUSE` или выполнить `greenkeep --boost HH:MM`. Если systemctl нет или он упал, печатается команда для ручного запуска, код выхода 1. Ни один флаг не принимает репо и `--push`.
+
 ## Дайджест, пауза, дашборд
 
-Дайджест в Telegram: `GREENKEEP_TG_BOT_TOKEN` и `GREENKEEP_TG_CHAT_ID` в `~/.config/greenkeep/env` (без них: уведомление на рабочем столе). Пауза: `touch ~/.config/greenkeep/PAUSE`, чтобы продолжить, удалите файл. Откат влитого greenkeep PR или красный CI на main после него (такой greenkeep откатывает сам) отправляет это репо в недельное остывание; какой PR, пишет дайджест.
+Дайджест в Telegram: `GREENKEEP_TG_BOT_TOKEN` и `GREENKEEP_TG_CHAT_ID` в `~/.config/greenkeep/env` (без них: уведомление на рабочем столе). Дайджест начинается с «Needs you»: то, что может сделать только владелец (нет LICENSE или README, биллинг GitHub Actions, Claude разлогинен, baseline остаётся красным); всё остальное, что пошло не так, в «Problems». Пауза: `touch ~/.config/greenkeep/PAUSE`, чтобы продолжить, удалите файл. Откат влитого greenkeep PR или красный CI на main после него (такой greenkeep откатывает сам) отправляет это репо в недельное остывание; какой PR, пишет дайджест.
 
 Дашборд (находки, пауза и продолжение, пробный запуск с живым логом, последние события):
 

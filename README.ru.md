@@ -84,7 +84,7 @@ greenkeep --push                             # the scheduled run, over the repos
 
 За один запуск делается не больше одного исправления на репозиторий, поэтому запускайте по расписанию. Состояние лежит в `~/.local/share/greenkeep/state.db`. Пробный запуск его не пишет. Лог: `~/.local/state/greenkeep/greenkeep.log`.
 
-Конфиг, systemd-таймер, дайджест в Telegram, пауза и дашборд: [docs/configuration.ru.md](docs/configuration.ru.md).
+Конфиг, systemd-таймер, дайджест в Telegram, пауза, `greenkeep --boost HH:MM` и `--stop` (запустить буст сейчас, остановить прогон) и дашборд: [docs/configuration.ru.md](docs/configuration.ru.md).
 
 ## Что нужно репозиторию
 

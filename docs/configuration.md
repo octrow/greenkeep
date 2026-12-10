@@ -41,9 +41,18 @@ The timer fires hourly and greenkeep exits at once if today's digest already wen
 
 The unit runs `uv run` from a checkout in `~/dev/greenkeep`; for the installed tool, set `ExecStart=%h/.local/bin/greenkeep --push` and drop `WorkingDirectory`. Any other scheduler works the same way: run `greenkeep --push` hourly with the variables from `~/.config/greenkeep/env` set and `gh`, `claude` and `uv` on `PATH`.
 
+## Start and stop now
+
+```bash
+greenkeep --boost 03:00 [--budget 15]   # boost until the next 03:00 and start a run now
+greenkeep --stop                        # pause and stop the running run
+```
+
+`--boost` writes `~/.config/greenkeep/BOOST` (the end time with its offset and the budget, one line); while that time is ahead it overrides `boost_until` and `boost_budget` of config.toml, which greenkeep never rewrites. Without `--budget` it takes `boost_budget`. It removes PAUSE and runs `systemctl --user start --no-block greenkeep.service`. `--stop` creates PAUSE first (or the hourly timer would start the run again), then runs `systemctl --user stop greenkeep.service`. To resume: remove `~/.config/greenkeep/PAUSE` or run `greenkeep --boost HH:MM`. If systemctl is missing or fails, the command to run by hand is printed and the exit code is 1. Neither flag takes repos or `--push`.
+
 ## Digest, pause, dashboard
 
-Telegram digest: `GREENKEEP_TG_BOT_TOKEN` and `GREENKEEP_TG_CHAT_ID` in `~/.config/greenkeep/env` (without them: a desktop notification). Pause: `touch ~/.config/greenkeep/PAUSE`, delete the file to resume. A reverted greenkeep merge, or one after which CI on main went red (greenkeep reverts that one itself), puts its repo into a week's cool-down instead; the digest says which.
+Telegram digest: `GREENKEEP_TG_BOT_TOKEN` and `GREENKEEP_TG_CHAT_ID` in `~/.config/greenkeep/env` (without them: a desktop notification). The digest starts with "Needs you": what only the owner can do (no LICENSE or README, GitHub Actions billing, Claude logged out, a baseline that stays red); everything else that went wrong is under "Problems". Pause: `touch ~/.config/greenkeep/PAUSE`, delete the file to resume. A reverted greenkeep merge, or one after which CI on main went red (greenkeep reverts that one itself), puts its repo into a week's cool-down instead; the digest says which.
 
 Dashboard (findings, pause/resume, dry run with a live log, recent events):
 

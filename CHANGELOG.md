@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `greenkeep --boost HH:MM [--budget N]` boosts until the next HH:MM and starts the scheduled run at once; `greenkeep --stop` pauses and stops it. The boost goes into `~/.config/greenkeep/BOOST`, which overrides `boost_until` and `boost_budget` while its time is ahead; config.toml is never rewritten.
+- A fix PR left open by a run that was stopped is closed, with its branch deleted, when its finding is gone by the next run (the owner fixed it).
+- The digest starts with "Needs you": readiness notes, the Actions billing line, a logged-out Claude (a usage limit stays a problem) and a baseline that stays red after the heal. The header counts them when there are any.
 - New finding kind `plan`: an open `- [ ]` item under a bugs heading of the tended repo's own PLAN.md that names one tracked Python file. It is fixed like a hunted bug (a new test that fails before the fix is the proof), and greenkeep ticks the item itself in the fix commit. It goes right after security.
 - Work order inside a repo: plan items, then bugs (urgent lint, hunted), then missing tests, then the rest. The hunt now runs before the tests and style candidates when no plan item, security finding or bug-priority lint is waiting, so under a boost it no longer starves behind style lint.
 - A parked `bug` or `plan` finding no longer counts toward the two-in-a-row cool-down.
