@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 from claude_cli import ClaudeCliError, NotLoggedInError, UsageLimitError
 
-from greenkeep import cli
+from greenkeep import cli, run
 from greenkeep.config import Target
 from greenkeep.core import Options
 from greenkeep.digest import Digest
@@ -250,6 +250,33 @@ def test_a_stopped_run_with_a_new_readiness_note_is_not_dropped(monkeypatch, tmp
     for _ in range(2):
         scheduled_main(monkeypatch, tmp_path, sent, run_all=lambda *_: stopped)
     assert len(sent) == 2
+
+
+def test_a_stopped_run_that_found_a_revert_is_not_dropped(monkeypatch, tmp_path):
+    # the revert is said once (the finding becomes `reverted`): the digest must not be dropped
+    monkeypatch.setattr(
+        run.reverts, "check", lambda *_, **__: ["a: greenkeep merge #3 was reverted"]
+    )
+    monkeypatch.setattr(run, "remote_head", lambda _t: "h")
+    monkeypatch.setattr(run, "tool_head", lambda: "t")
+    state_stub = SimpleNamespace(cool_down=lambda *_: "2026-12-20")
+
+    def stopped(*_):
+        digest = Digest(limited=True)
+        run._tend(
+            SimpleNamespace(name="a"),
+            Target("octrow/a"),
+            False,
+            Options(True, 3, "x", False),
+            state_stub,
+            digest,
+        )
+        return digest
+
+    sent = []
+    for _ in range(2):
+        scheduled_main(monkeypatch, tmp_path, sent, run_all=stopped)
+    assert len(sent) == 2 and "was reverted" in sent[1]
 
 
 def test_an_owner_line_that_comes_back_every_run_does_not_defeat_the_once_a_day_rule(

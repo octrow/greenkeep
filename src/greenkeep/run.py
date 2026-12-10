@@ -356,7 +356,10 @@ def _land(job: Job, fix: Fix) -> None:
     branch = commit(job.ws, replace(fix, paths=[*fix.paths, *extra]))
     if job.opts.push:
         pr = github.publish(job.ws, branch, fix.finding.title, fix.describe())
-        sha = github.merge_sha(job.ws, pr)
+        try:
+            sha = github.merge_sha(job.ws, pr)
+        except WorkspaceError:  # the PR is merged already: the revert check backfills the sha
+            sha = ""
     else:
         pr, sha = None, job.ws.git("rev-parse", "HEAD").strip()
     job.state.set(job.ws.name, fix.finding.fingerprint, status="merged", pr=pr, sha=sha)
@@ -584,6 +587,7 @@ def _tend(
         # the gate let something wrong through here: leave the repo alone for a while
         until = state.cool_down(ws.name, remote_head(target), tool_head())
         digest.problems += [f"{line}, cool-down until {until}" for line in reverted]
+        digest.new_notes = True  # a revert is said once too: the digest must not be dropped
         return
     sync(ws)
     tests = baseline_tests(ws)

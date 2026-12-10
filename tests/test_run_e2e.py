@@ -1100,8 +1100,29 @@ def test_a_failed_gh_call_leaves_the_vanished_finding_alone_for_this_run(tmp_pat
         raise workspace.WorkspaceError("gh pr list exit 1")
 
     job, abandoned = settle_job(tmp_path, monkeypatch, down, lambda ws, pr: "x")
-    assert run._settle_branch(job, "lint:x") is False
+    closed = []
+    monkeypatch.setattr(github, "close_issue", lambda ws, n, why: closed.append(n) or True)
+    monkeypatch.setattr(run, "lint", lambda ws, *p: [])
+    job.base = run.Baseline(workspace.TestRun(True, {"totals": {}}, ""), frozenset(), [])
+    run.close_vanished(job)
+    assert closed == [] and job.state.issue("demo", "lint:x") == 4
     assert abandoned == [] and job.state.status("demo", "lint:x") == "open"
+
+
+def test_a_push_merge_whose_sha_cannot_be_fetched_is_still_recorded(tmp_path, monkeypatch):
+    src = make_repo(tmp_path, monkeypatch, {"demo.py": CODE, "tests/test_demo.py": TEST})
+    gh, state = FakeGh(monkeypatch), run.State(Path(":memory:"))
+
+    def down(ws, pr):
+        raise workspace.WorkspaceError("gh pr view exit 1")
+
+    monkeypatch.setattr(github, "merge_sha", down)
+    digest = push_run(src, state)
+    [fp] = [r["fp"] for r in state.rows()]
+    assert state.status("demo", fp) == "merged" and state.attempts("demo", fp) == 0
+    assert state.merges("demo") == [(fp, 1, "")]
+    assert digest.merged == ["demo: " + state.rows()[0]["title"] + " (PR #1)"]
+    assert len(gh.prs) == 1
 
 
 def test_a_merge_whose_sha_cannot_be_fetched_is_recorded_with_an_empty_sha(tmp_path, monkeypatch):

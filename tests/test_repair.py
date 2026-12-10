@@ -79,3 +79,19 @@ def test_a_heal_whose_land_raises_something_unexpected_is_still_marked_but_a_kil
     with pytest.raises(KeyboardInterrupt):
         repair.heal(ws, RED, opts, state, Digest())
     assert state.mark("heal:demo") == ""
+
+
+def test_a_heal_whose_pr_output_cannot_be_parsed_still_abandons_its_branch(monkeypatch, tmp_path):
+    ws, _ = heal_fixture(monkeypatch, tmp_path)
+    closed = []
+
+    def publish(ws, branch, title, body):
+        raise ValueError("no issue/PR number in gh output")
+
+    monkeypatch.setattr(github, "publish", publish)
+    monkeypatch.setattr(github, "abandon", lambda ws, branch: closed.append(branch))
+    opts = Options(True, 3, SimpleNamespace(), False, None)
+    state = State(Path(":memory:"))
+    with pytest.raises(ValueError):
+        repair.heal(ws, RED, opts, state, Digest())
+    assert closed == ["greenkeep/heal-head"] and state.mark("heal:demo") == "head"

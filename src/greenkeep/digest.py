@@ -21,7 +21,7 @@ class Digest:
     escalated: list[str] = field(default_factory=list)  # findings the agent took this run
     problems: list[str] = field(default_factory=list)
     owner: list[str] = field(default_factory=list)  # what only the owner can settle
-    new_notes: bool = False  # a readiness note told for the first time (it is marked told)
+    new_notes: bool = False  # something here is said only once: a readiness note told for the first time, or a revert
     billing: list[str] = field(default_factory=list)  # repos whose CI GitHub did not start
     # repos with nothing to report: no findings, findings only past the budget, cooling down
     clean: int = 0

@@ -144,6 +144,8 @@ def heal(ws: Workspace, tests: TestRun, opts: Options, state: State, digest: Dig
         return FAILED
     except Exception:  # not a refusal (bad gh output): still one try per commit; a kill is not
         state.set_mark(key, head)
+        if opts.push:  # publish may have opened the PR before gh's output failed to parse
+            github.abandon(ws, branch)
         raise
     # the mark only now: a run killed while the merge waited must try again, the PR is open
     state.set_mark(key, head)
