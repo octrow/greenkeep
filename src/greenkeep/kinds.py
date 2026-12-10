@@ -13,11 +13,12 @@ import re
 import tomllib
 from abc import ABC, abstractmethod
 from dataclasses import replace
+from datetime import date
 from pathlib import Path
 
 from packaging.utils import canonicalize_name
 
-from . import deps, llm, ready
+from . import deps, llm, plan, ready
 from .core import Change, GateFailure, Job, lint
 from .edits import EditError, apply_edits, parse_edits, python_block
 from .findings import Finding, added_lint, rank
@@ -44,8 +45,8 @@ PROMPT_BUDGET_SHARE = 0.85
 MIN_TEST_LINES = 120
 CONTEXT_LINES = 200  # per file shown to the patcher
 MAX_CONTEXT_FILES = 4
-# work order: security, lint bugs, missing tests, upgrades, readiness, lint style
-SECURITY, BUGS, MISSING_TESTS, UPGRADES, READINESS, STYLE = range(6)
+# work order: security, plan items, lint bugs, missing tests, upgrades, readiness, lint style
+SECURITY, PLAN, BUGS, MISSING_TESTS, UPGRADES, READINESS, STYLE = range(7)
 # clients of services a clone does not run: tests for such a module only mock them
 MAX_PARKED_TESTS = 3  # parked test findings after which a repo gets no more
 SERVICE_CLIENTS = frozenset(
@@ -74,7 +75,7 @@ def _percent(cov: dict, path: str) -> float:
 
 
 # where the patcher fails most: new tests for untested code, bug fixes, complexity refactors
-HARD_KINDS = frozenset({"untested", "bug"})
+HARD_KINDS = frozenset({"untested", "bug", "plan"})
 HARD_RULES = frozenset({"C901", "PLR0912", "PLR0915"})
 
 
@@ -124,6 +125,11 @@ class Kind(ABC):
 
     def check_after(self, job: Job, f: Finding, after: TestRun) -> None:
         """Called after a green suite, with its coverage."""
+
+    def finish(self, job: Job, f: Finding) -> list[str]:
+        """Called after the gate and review, before the commit: paths greenkeep itself
+        changed that belong in the same commit."""
+        return []
 
 
 class Lint(Kind):
@@ -458,6 +464,31 @@ def _exit_without_fix(job: Job, f: Finding, test: str) -> int:
         (job.ws.root / f.path).write_text(fixed)
 
 
+class Plan(Bug):
+    """An open item of the repo's own PLAN.md: fixed like a hunted bug, then ticked."""
+
+    gate_note = (
+        f"{Bug.gate_note} PLAN.md must not be edited by the change; "
+        "greenkeep ticks the item itself."
+    )
+
+    def priority(self, f: Finding) -> int:
+        return PLAN
+
+    def attemptable(self, job: Job, f: Finding) -> bool:
+        # code no test runs would only burn attempts at the gate: workable once tests cover it
+        cov = job.base.tests.cov
+        # ponytail: PLAN line numbers drift, so a stale line may hide a workable item;
+        # re-find the line from the item's text if that bites
+        if f.line:
+            return line_is_covered(cov, f.path, f.line)
+        return _percent(cov, f.path) > 0
+
+    def finish(self, job: Job, f: Finding) -> list[str]:
+        done = plan.tick(job.ws.root, f.fingerprint, date.today().isoformat())
+        return [done] if done else []
+
+
 class Readiness(Kind):
     """A failed readiness check: README or pyproject.toml only, never code."""
 
@@ -510,6 +541,7 @@ def _check_one_field(job: Job, path: str, field: str) -> None:
 
 KINDS: dict[str, Kind] = {
     "bug": Bug(),
+    "plan": Plan(),
     "ready": Readiness(),
     "ruff": Lint(),
     "untested": Untested(),

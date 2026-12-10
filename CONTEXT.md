@@ -36,6 +36,10 @@ _Avoid_: trivial change, cosmetic fix
 One concrete problem reported by a deterministic tool (linter, type checker, security scanner, dependency audit, coverage, failing test), or later by the bug-hunting mode.
 _Avoid_: issue (reserved for GitHub Issues), bug, suggestion
 
+**Plan item**:
+An open `- [ ]` item in a tended repo's own PLAN.md that names a tracked Python file; a finding of kind `plan`. It is fixed like a hunted bug (a test that fails before the fix is the proof), and greenkeep ticks it itself in the fix commit.
+_Avoid_: TODO, task
+
 **Plan issue**:
 A GitHub Issue opened for a finding greenkeep is about to work on; the public record of planned work, closed by its fix PR.
 _Avoid_: ticket, task, TODO

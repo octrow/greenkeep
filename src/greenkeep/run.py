@@ -11,7 +11,7 @@ from textwrap import shorten
 
 from claude_cli import ClaudeCliError
 
-from . import dependabot, deps, github, hunt, llm, ready, repair, reverts
+from . import dependabot, deps, github, hunt, llm, plan, ready, repair, reverts
 from .config import Target
 from .core import (
     AGENT_MODEL,
@@ -30,7 +30,7 @@ from .edits import EditError
 from .events import RUN_ID, add, append, bump, wide
 from .findings import Finding, added_lint, is_vendored, untested_findings
 from .gate import suppressions
-from .kinds import kind_of
+from .kinds import BUGS, kind_of
 from .logsetup import register_log_secrets
 from .state import MAX_ATTEMPTS, State
 from .workspace import (
@@ -88,6 +88,7 @@ def baseline(ws: Workspace, tests: TestRun) -> Baseline:
         *(untested_findings(tests.cov) if _measured(tests) else []),
         *deps.collect(ws),
         *ready.collect(ws.root, github.web_url(ws.origin)),
+        *plan.collect(ws),
     ]
     ordered = sorted(found, key=lambda f: kind_of(f).priority(f))  # stable within a kind
     return Baseline(tests, frozenset(f.fingerprint for f in ruff), ordered)
@@ -147,7 +148,8 @@ def _vanished(job: Job, fp: str, packages: set[str]) -> bool:
         return fp.rsplit(":", 1)[0] in packages
     if kind == "untested":
         return _measured(job.base.tests)
-    return kind != "bug"  # bugs come from a hunt, never from a baseline
+    return kind != "bug"  # bugs come from a hunt, never from a baseline; a plan item is gone
+    # once it is ticked, removed or reworded
 
 
 def _check_no_new_lint(job: Job, paths: list[str]) -> None:
@@ -320,7 +322,9 @@ def _give_up(job: Job, f: Finding, issue: int | None, reasons: list[str]) -> Non
 
 def _land(job: Job, fix: Fix) -> None:
     """Commit; in push mode also publish and merge. Records the merge either way."""
-    branch = commit(job.ws, fix)
+    # what greenkeep itself changed (a ticked plan item) goes in the same commit
+    extra = kind_of(fix.finding).finish(job, fix.finding)
+    branch = commit(job.ws, replace(fix, paths=[*fix.paths, *extra]))
     if job.opts.push:
         pr = github.publish(job.ws, branch, fix.finding.title, fix.describe())
         sha = github.merge_sha(job.ws, pr)
@@ -403,7 +407,7 @@ def _within_budget(job: Job, f: Finding) -> bool:
 
 
 def _hunted(job: Job, enabled: bool) -> list[Finding]:
-    """Bug hunt, once nothing else is left and the budget can still take a fix."""
+    """Bug hunt, once no plan item or bug is left and the budget can still take a fix."""
     if not enabled or job.state.merged_today() >= job.opts.budget:
         return []
     try:
@@ -415,8 +419,21 @@ def _hunted(job: Job, enabled: bool) -> list[Finding]:
         return []
 
 
+def _ordered(job: Job, hunting: bool) -> list[Finding]:
+    """Plan items, then bugs (urgent lint, hunted), then missing tests, then the rest.
+    The candidates are already in that order; the hunt fills the gap when none of them is
+    a plan item or a bug, so it goes ahead of the tests and style ones."""
+    found = _candidates(job)
+    if any(kind_of(f).priority(f) <= BUGS for f in found):
+        return found
+    return [*_hunted(job, hunting), *found]
+
+
 def _work_repo(job: Job, hunting: bool = False) -> None:
-    candidates = _candidates(job)[:MAX_FINDINGS_PER_REPO] or _hunted(job, hunting)
+    # ponytail: the order holds inside one repo only; the budget is shared, so a style fix in
+    # an early repo can still take it before a plan item in a later one. Upgrade path: two
+    # passes over the repos (plan items and bugs first, the rest after)
+    candidates = _ordered(job, hunting)[:MAX_FINDINGS_PER_REPO]
     if not candidates:
         job.digest.clean += 1
         return

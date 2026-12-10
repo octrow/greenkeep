@@ -28,11 +28,11 @@ systemd timer (hourly) / CLI / dashboard button
   ├─ 8  Clone .............. fresh clone; boost adds extra ruff rules
   ├─ 9  Revert check ....... a greenkeep merge reverted, or CI on main red after it? → revert, cool-down
   ├─ 10 Baseline tests ..... is the suite green in a clean clone, and what does it cover? red → agent
-  ├─ 11 Findings ........... ruff, coverage, pip-audit, outdated, readiness
+  ├─ 11 Findings ........... ruff, coverage, pip-audit, outdated, readiness, PLAN.md items
   ├─ 12 Owner notes ........ what only the owner can settle (license, README)
-  ├─ 13 Work order ......... security, lint bugs, tests, upgrades, readiness, style
+  ├─ 13 Work order ......... security, plan items, lint bugs, tests, upgrades, readiness, style
   ├─ 14 Candidates ......... workable, not vendored, attemptable; first 10
-  ├─ 15 Bug hunt ........... only when no candidate is left
+  ├─ 15 Bug hunt ........... only when no plan item or bug is a candidate; its bugs go first
   │   per candidate, until one merges:
   ├─ 16 Budget ............. does the day's budget still allow it?
   ├─ 17 Plan issue ......... open one GitHub issue per finding (push only)
@@ -67,6 +67,7 @@ A few splits live outside the registry, decided by rule-code prefixes and finger
 | `ruff` C901/PLR0912/PLR0915 | `kinds.HARD_RULES` | 18 | boost: Opus plans first |
 | `untested` | module < 50% covered, ≥ 5 statements | 14, 18, 19 | new test file only, within a line budget; coverage must grow; boost: Opus plans |
 | `ready` | readiness check fails | 18, 19 | template fix for readme-field/urls/ci-badge, Claude for words; one file, one `[project]` field |
+| `plan` | an open PLAN.md item names a tracked `.py` file | 11, 13, 14, 18, 19, 21 | right after security; fixed like a bug (test first, hard); line or file must be covered; `PLAN.md` may not be edited by the change, greenkeep ticks the item in the same commit |
 | `bug` | the hunt (step 15) | 14, 18, 19 | skips step 14; source fix plus an added test that fails on the unfixed code; boost: Opus plans |
 | boost | `boost_until` in the future | 2, 4, 5, 8, 15 | hourly runs, budget 15, extra ruff rules, `hunt` on for every repo, Opus planner |
 
@@ -219,9 +220,10 @@ Sources:
 - `untested`: modules < 50% covered with ≥ 5 statements, if coverage measured anything or there are no tests; test code is never a target (`gate.is_test_path`: a `tests`/`test` folder or a variant like `tests_e2e`, `integration_tests`, a `test_*.py` file, `conftest.py`);
 - `vuln`: `uv export` → `pip-audit`, only with a tracked `uv.lock`; target = lowest version fixing every advisory that has a fixed release, same line preferred; advisories with none go to the message ("no fix yet"); fingerprint holds the fixable advisory ids;
 - `outdated`: also only with a tracked `uv.lock`; `uv tree --outdated --depth 1` + PyPI, newest stable on the same major (minor for 0.x) that the specifiers in `pyproject.toml` and its uv workspace members allow (an `==` pin → no finding); skipped when `.github/dependabot.yml` (not `.yaml`) has a `uv`/`pip` ecosystem;
+- `plan`: open `- [ ]` items of `PLAN.md` (else `docs/PLAN.md`) in the tended repo whose first backticked token, minus a `:line`, `:line-line`, `:~line` or `:line,line` suffix (the line is the first number), names a tracked non-test `.py` file: exactly, else a path tail or basename that exactly one such file ends with (a test file or an ambiguous token is passed over, the next token may match); fingerprint `plan:<digest of the whitespace-normalised item text>`, so a reworded item is a new finding; items with «владел», «вопрос», «не подтвержд», owner, question or unconfirmed, not confirmed are the owner's and skipped. Tables and numbered lists are not parsed (`plan`);
 - `ready`: pyproject `description`/`readme`/`urls`, README install/usage heading (a usage heading may also say Run, Running, Use or Using; a code block that imports or runs the package, install lines aside, counts as usage), CI badge.
 Fails: PyPI errors → no target, no finding; empty pip-audit output → no `vuln` findings, no log line; `uv export`/`uv tree` failure or non-JSON pip-audit output → the repo is a problem line (no fixes, no Dependabot).
-Module: `run`, `core`, `findings`, `deps`, `ready`, `workspace`
+Module: `run`, `core`, `findings`, `deps`, `ready`, `plan`, `workspace`
 
 ### 12. Owner notes
 
@@ -233,7 +235,7 @@ Module: `run`, `ready`
 ### 13. Work order
 
 Decides: which finding is tried first.
-Order by kind priority: security (vuln) → lint bugs (ruff S/F/B) and hunted bugs → untested → outdated → readiness → lint style. Stable inside a kind; ruff is pre-sorted S, F, B, then C/PLR, other, E, W.
+Order by kind priority: security (vuln) → plan items → lint bugs (ruff S/F/B) and hunted bugs → untested → outdated → readiness → lint style. Stable inside a kind; ruff is pre-sorted S, F, B, then C/PLR, other, E, W.
 Rank uses the whole letter prefix: `SIM` is not `S`.
 Module: `kinds`, `findings`
 
@@ -243,18 +245,19 @@ Decides: what this repo may work on now.
 Kept: state `open` or unseen; not vendored (vendor dir or a `VENDORED.md` above it); `attemptable`:
 - ruff: every line from the finding's first to its last could pass the coverage rule; for C901/PLR0912/PLR0915 the last line is the function's end (`ast`); always in test files;
 - untested: no test file at the target path yet, fewer than 3 parked `untested:` findings the baseline still reports in the repo (`MAX_PARKED_TESTS`; a module tested or deleted since does not count), no database/broker client import, and no import of a package that only a non-test optional extra of the nearest `pyproject.toml` installs (`dev`/`test` extras and the `dev` group count as installed);
+- plan: with a line, that line could pass the coverage rule; without one, the file has some coverage (an item on uncovered code only burns attempts; it becomes workable once tests cover it);
 - outdated: suite exists and total coverage ≥ 60%;
 - vuln, ready: always.
-Cut: the first 10. Hunted bugs (step 15) skip this step and the cut.
+Cut: the first 10, applied to the list that includes the hunted bugs (step 15).
 Module: `run`, `kinds`, `gate`, `findings`
 
 ### 15. Bug hunt
 
 Decides: whether to look for bugs, and in which module.
 Branches:
-- candidates exist, or `hunt` off, or budget spent → no hunt;
-- else pick the biggest module ≥ 50% covered, ≥ 5 statements, not hunted empty twice as it is now (mark `hunt:<repo>:<path>` = sha + count).
-Hunter (`--model`, 5 min) claims ≤ 3 bugs as JSON; Skeptic (`--review-model`) keeps what it cannot refute; each kept claim on a real line that could pass the coverage rule (on a `def` line, the line after it too: the body must have run) is a `bug` finding.
+- a plan item or an urgent-lint or other bug-priority candidate exists, or `hunt` off, or budget spent → no hunt;
+- else (also when only tests, upgrades, readiness or style candidates exist) pick the biggest module ≥ 50% covered, ≥ 5 statements, not hunted empty twice as it is now (mark `hunt:<repo>:<path>` = sha + count).
+Hunter (`--model`, 5 min) claims ≤ 3 bugs as JSON; Skeptic (`--review-model`) keeps what it cannot refute; each kept claim on a real line that could pass the coverage rule (on a `def` line, the line after it too: the body must have run) is a `bug` finding. The hunted bugs go in front of the missing-tests and style candidates, so under a boost, where style lint always exists, the hunt still runs. The order holds inside one repo: the budget is shared, so a style fix in an early repo can still take it before a plan item in a later one.
 Fails: timeout, CLI error or unreadable JSON → warning, no findings, module not marked; Claude unavailable (`llm.unavailable`) → raised (step 24).
 Module: `hunt`, `llm`, `run`
 
@@ -268,7 +271,7 @@ Module: `run`, `kinds`, `state`
 
 Decides: the public record for the finding.
 Branches: push and no issue in state → `gh issue create` with label `greenkeep`; else reuse; dry run → none.
-Closing (push, right after the baseline, before the cool-down filter): an open or parked finding with an issue that the baseline no longer reports → `gh issue close` with a comment, the issue is cleared in state. Outside a boost, a finding only the boost rules report (the repo's config does not select them) is closed too, with its own comment: it is not worked until the next boost; the finding stays in state and gets a new issue then. Kept: `bug:` (never in a baseline); `untested:` when coverage was not measured; `vuln:`/`outdated:` unless the same package has a newer finding (a failed pip-audit or PyPI call reports nothing). Otherwise the merged PR's "Closes #N" closes it.
+Closing (push, right after the baseline, before the cool-down filter): an open or parked finding with an issue that the baseline no longer reports → `gh issue close` with a comment, the issue is cleared in state. Outside a boost, a finding only the boost rules report (the repo's config does not select them) is closed too, with its own comment: it is not worked until the next boost; the finding stays in state and gets a new issue then. A `plan:` finding comes from the baseline, so it is closed once its item is ticked, removed or reworded. Kept: `bug:` (never in a baseline); `untested:` when coverage was not measured; `vuln:`/`outdated:` unless the same package has a newer finding (a failed pip-audit or PyPI call reports nothing). Otherwise the merged PR's "Closes #N" closes it.
 Then a parked finding whose issue is still open (parked before ADR 0004, or its closing failed) → label `greenkeep-gave-up`, `gh issue close` with a comment, the issue is cleared, the finding stays parked (`close_parked`).
 
 Before closing (push and dry run): a parked finding the baseline still reports, whose file a commit changed since the HEAD it was parked at (`git diff --quiet <parked_head> HEAD -- <path>` exits 1) → status `open`, attempts 0 (`revive_parked`). A finding parked before heads were kept is stamped with today's HEAD. A head missing from the clone (exit 128) → stays parked.
@@ -281,10 +284,10 @@ Branches by kind:
 - ruff, safe-fixable, first attempt of this run → `ruff --fix --select <rule>` on the file (every occurrence of the rule), then the new fixable lint it caused; no LLM;
 - ruff otherwise → Claude (`FIX_SYSTEM`, file or ±40 lines around it) → SEARCH/REPLACE on tracked files (a bare file name that names one tracked file, or a path written as `# path`, counts as that file);
 - untested → Claude (`TEST_SYSTEM`, module, related tests, conftests, settings, line budget × 0.85, this run's previous file on retry) → one python block (a closing heredoc `EOF` line dropped) → test file, then the repo's safe fixes and unused-name fixes;
-- bug → Claude (`BUG_SYSTEM`) → source edit + new or appended test;
+- bug, plan → Claude (`BUG_SYSTEM`) → source edit + new or appended test;
 - vuln/outdated → `uv lock --upgrade-package name==version`;
 - ready → template fix (readme-field, urls, ci-badge) or Claude (`READY_SYSTEM`).
-Boost and a hard change (untested, bug, C901/PLR0912/PLR0915) → the planner (Opus, effort high) writes a ≤ 25-line plan first; the patcher gets it appended; the PR says `<model> + plan by <planner>`.
+Boost and a hard change (untested, bug, plan, C901/PLR0912/PLR0915) → the planner (Opus, effort high) writes a ≤ 25-line plan first; the patcher gets it appended; the PR says `<model> + plan by <planner>`.
 Retry inside a run: the last failure, redacted (`.env` values), first line plus its last 1500 chars, is appended to the prompt. A new run starts without it.
 Fails: no blocks, SEARCH not unique, path not tracked → `EditError` (an attempt).
 Module: `kinds`, `llm`, `edits`, `deps`, `ready`, `workspace`
@@ -294,7 +297,7 @@ Module: `kinds`, `llm`, `edits`, `deps`, `ready`, `workspace`
 Decides: whether the change is safe to merge without a human.
 Checks in order:
 1. something changed;
-2. kind scope: lint → only its file, changed lines covered before, ruff reports fewer copies of its line than the baseline did; untested → only test files, within the line budget; bug → its file + added test lines only, source lines covered, each new test fails on the unfixed code (exit 1); dependency → only `uv.lock`; ready → only its file and `[project]` field, the check passes;
+2. kind scope: lint → only its file, changed lines covered before, ruff reports fewer copies of its line than the baseline did; untested → only test files, within the line budget; bug, plan → its file + added test lines only (an edit of `PLAN.md` fails here), source lines covered, each new test fails on the unfixed code (exit 1); dependency → only `uv.lock`; ready → only its file and `[project]` field, the check passes;
 3. no added `noqa`, `type: ignore`, `pragma: no cover`, `ruff:`, `pylint: disable`;
 4. no new ruff finding: one whose fingerprint was not in the baseline, in a file that now has more findings of that rule than the baseline had (a rewritten line keeps the finding it already had; boost rules included; a file the change adds gets the repo's own rules only). Step 18's "new fixable lint" after `ruff --fix` counts the same way;
 5. full suite green (`uv run`; a dependency kind runs `uv sync --all-extras --all-packages` after `uv lock`, or `uv run` would keep a package only an extra needs at its old version), not "no tests" where the baseline had tests;
@@ -316,7 +319,7 @@ Module: `run`, `llm`
 ### 21. Land
 
 Decides: how the change reaches the base branch.
-Commit on `greenkeep/<sha1(fingerprint)[:10]>`: `<type>: <title>` ≤ 72 chars, body with finding, model, reviewer, gate note, `Closes #N`. PR title: the finding's title.
+Before the commit a kind may add paths greenkeep itself changed (`Kind.finish`): a `plan` item is ticked, found by recomputing its fingerprint, `- [ ] text` → `- [x] ✅ <date> text`, and `PLAN.md` goes in the same commit (the dry run's `git show` shows it). Commit on `greenkeep/<sha1(fingerprint)[:10]>`: `<type>: <title>` ≤ 72 chars, body with finding, model, reviewer, gate note, `Closes #N`. PR title: the finding's title.
 Branches:
 - push → force-push, reuse an open PR on that branch or create one, `gh pr merge --squash --delete-branch`; refused → poll `mergeStateStatus` while UNKNOWN (10 × 3 s); BLOCKED → `gh pr checks --watch --required --fail-fast` (30 min), asked again every 3 s (10 times) while gh says "no required checks reported" (a ruleset's checks appear seconds after the PR); then merge once more; still refused but `gh pr view` says MERGED → merged;
 - dry run → local commit only, diff to the log.

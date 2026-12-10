@@ -96,7 +96,7 @@ Config file, systemd timer, Telegram digest, pause and dashboard: [docs/configur
 <p align="center"><img src="docs/assets/workflow.svg" width="100%" alt="Per finding: Find (pip-audit, ruff, coverage), Patch (Sonnet, one patch for one finding), Gate (suite green, lines covered, no new lint), Review (Opus reads the repo), Merge (plan issue, PR, squash merge). Rejected patches are retried; after 3 attempts an Opus agent gets one try, then greenkeep gives up until the file changes"></p>
 
 1. Clone: each repo is cloned into `~/.cache/greenkeep`. Your checkout is never touched. If tests are already red, an Opus agent gets one try per commit to fix them, or the repo is skipped.
-2. Find: only deterministic tools produce findings: pip-audit, ruff, coverage, outdated dependencies and readiness checks. An opt-in bug hunt adds bugs the model suspects, each fixed test first.
+2. Find: only deterministic tools produce findings: pip-audit, ruff, coverage, outdated dependencies and readiness checks and open items in the repo's own PLAN.md that name a Python file (fixed test first, then ticked). An opt-in bug hunt adds bugs the model suspects, each fixed test first.
 3. Patch: the LLM gets one finding and its code, and returns SEARCH/REPLACE edits. For an untested module it writes tests that pin down what the code does today.
 4. Gate: the change stays only if the full suite passes, tests covered every changed line before, and ruff reports nothing new. Then Opus reviews it in the clone and reads the whole repo.
 5. Merge or park: a passing change is committed. With `--push` it becomes a PR and merges on green. A finding gets three attempts, then it is parked until a commit changes its file ([ADR 0004](docs/adr/0004-no-human-in-the-loop.md)).
@@ -109,7 +109,7 @@ In daily use on the author's repos since 2026-10-16.
 
 Done: findings from ruff, coverage and dependencies. The gate. Sonnet patcher and Opus reviewer. Issue, PR and merge. Hourly timer, digest, pause and dashboard.
 
-Also done: cool-down for failing repos, revert when CI on main goes red, opt-in bug hunt, readiness checks.
+Also done: cool-down for failing repos, revert when CI on main goes red, opt-in bug hunt, readiness checks, PLAN.md items.
 
 Next:
 

@@ -1,6 +1,7 @@
 """Whole dry runs on throwaway repos: real git, uv, ruff and pytest; only the LLM is faked."""
 
 import subprocess
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -752,3 +753,95 @@ def test_giving_up_after_a_refused_merge_parks_the_base_head_not_the_fix_commit(
     run._give_up(job, f, None, ["merge refused"])
     assert abandoned == [run._branch(f)]  # the PR and its branch do not hang
     assert state.parked_heads("demo", "other") == {f.fingerprint: base_head}
+
+
+TODAY_TICK = f"- [x] ✅ {date.today().isoformat()} "
+PLAN_ITEM = "`demo.py:5` clamp returns lo above hi"
+
+
+def plan_run(tmp_path, monkeypatch, patch: str) -> tuple[run.State, FakeLLM, Path]:
+    files = {
+        "demo.py": CLAMP,
+        "tests/test_demo.py": CLAMP_TEST,
+        "PLAN.md": f"# Plan\n\n- [ ] {PLAN_ITEM}\n",
+    }
+    src = make_repo(tmp_path, monkeypatch, files)
+    fake = fake_llm(monkeypatch, [patch])
+    state, clone = dry_run(src)
+    return state, fake, clone
+
+
+def test_a_plan_item_is_fixed_test_first_and_ticked_in_the_same_commit(tmp_path, monkeypatch):
+    state, _, clone = plan_run(
+        tmp_path, monkeypatch, FIX + bug_test("assert clamp(11, 0, 10) == 10")
+    )
+    assert state.merged_today() == 1
+    assert (clone / "PLAN.md").read_text() == f"# Plan\n\n{TODAY_TICK}{PLAN_ITEM}\n"
+    assert set(git(clone, "show", "--name-only", "--format=", "HEAD").split()) == {
+        "PLAN.md",
+        "demo.py",
+        "tests/test_clamp_above.py",
+    }
+    assert git(clone, "log", "-1", "--format=%s").startswith("fix: ")
+
+
+def test_a_model_edit_of_plan_md_is_rejected(tmp_path, monkeypatch):
+    tick = (
+        "PLAN.md\n<<<<<<< SEARCH\n- [ ] `demo.py:5`\n=======\n- [x] `demo.py:5`\n>>>>>>> REPLACE\n"
+    )
+    patch = FIX + bug_test("assert clamp(11, 0, 10) == 10") + tick
+    state, fake, _ = plan_run(tmp_path, monkeypatch, patch)
+    assert state.merged_today() == 0
+    assert "nothing else" in fake.patch_prompts[-1]
+
+
+def test_a_plan_item_that_is_gone_closes_its_issue():
+    assert run._vanished(None, "plan:0123456789", set())
+
+
+def work_order(monkeypatch, candidates, hunted, limit=10) -> tuple[list[str], list[bool]]:
+    asked, worked = [], []
+    monkeypatch.setattr(run, "_candidates", lambda job: candidates)
+    monkeypatch.setattr(run, "_hunted", lambda job, on: asked.append(on) or hunted)
+    monkeypatch.setattr(run, "_within_budget", lambda job, f: True)
+    monkeypatch.setattr(run, "work", lambda job, f: worked.append(f.rule) or False)
+    monkeypatch.setattr(run, "MAX_FINDINGS_PER_REPO", limit)
+    job = SimpleNamespace(
+        ws=SimpleNamespace(name="r"),
+        state=SimpleNamespace(status=lambda *a: "open"),
+        digest=SimpleNamespace(clean=0, waiting=[]),
+    )
+    run._work_repo(job, hunting=True)
+    return worked, asked
+
+
+def kind_finding(kind: str, rule: str) -> Finding:
+    return Finding(kind, rule, "a.py", 1, "m", f"{kind}:{rule}")
+
+
+STYLE = kind_finding("ruff", "E501")
+TESTS = kind_finding("untested", "tests")
+BUG = kind_finding("bug", "hunted")
+PLANNED = kind_finding("plan", "planned")
+URGENT = kind_finding("ruff", "F401")
+
+
+def test_hunted_bugs_go_before_missing_tests_and_style(monkeypatch):
+    worked, asked = work_order(monkeypatch, [TESTS, STYLE], [BUG])
+    assert worked == ["hunted", "tests", "E501"] and asked == [True]
+
+
+@pytest.mark.parametrize("urgent", [PLANNED, URGENT])
+def test_no_hunt_while_a_plan_item_or_urgent_lint_waits(monkeypatch, urgent):
+    worked, asked = work_order(monkeypatch, [urgent, TESTS], [BUG])
+    assert worked == [urgent.rule, "tests"] and asked == []
+
+
+def test_a_hunt_that_finds_nothing_leaves_the_order_as_it_was(monkeypatch):
+    worked, _ = work_order(monkeypatch, [TESTS, STYLE], [])
+    assert worked == ["tests", "E501"]
+
+
+def test_the_cut_applies_to_the_list_with_the_hunted_bugs_in_it(monkeypatch):
+    worked, _ = work_order(monkeypatch, [TESTS, STYLE], [BUG], limit=2)
+    assert worked == ["hunted", "tests"]

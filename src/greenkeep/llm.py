@@ -212,8 +212,9 @@ Finish with one line: what you changed, or why you changed nothing."""
 def agent_prompt(f: Finding, gate_note: str, reasons: list[str]) -> str:
     """The finding, how the gate will judge the change, and every failed attempt so far."""
     failed = "\n\n".join(f"Attempt {i}:\n{r}" for i, r in enumerate(reasons, 1))
+    where = f"{f.path}:{f.line}" if f.line else f.path
     return (
-        f"Finding: {f.title}\nKind: {f.kind}, rule {f.rule}, at {f.path}:{f.line}\n"
+        f"Finding: {f.title}\nKind: {f.kind}, rule {f.rule}, at {where}\n"
         f"Detail: {f.message}\n\nThe gate merges the change only if: {gate_note}\n\n"
         f"What went wrong before:\n{failed}"
     )
@@ -372,8 +373,9 @@ replacement lines
 def bug_prompt(
     f: Finding, source: str, context: dict[str, str], feedback: str, test_root: str = ""
 ) -> str:
+    where = f", line {f.line}" if f.line else ""  # a plan item may name no line
     parts = [
-        f"Bug in {f.path} (import as `{module_name(f.path, test_root)}`), line {f.line}:",
+        f"Bug in {f.path} (import as `{module_name(f.path, test_root)}`){where}:",
         f.message,
         "",
         f"Current contents of {f.path}:",

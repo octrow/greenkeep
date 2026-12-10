@@ -261,3 +261,47 @@ def test_parked_test_findings_the_repo_no_longer_has_do_not_count(tmp_path):
     f = untested("bot/client.py")
     job = untested_job(tmp_path, PYPROJECT, "import json\n", parked=3, gone=1)
     assert kind_of(f).attemptable(job, f)
+
+
+def plan_finding(line: int = 3) -> Finding:
+    return Finding("plan", "plan", "a.py", line, "m", "plan:x")
+
+
+def job_with_cov(executed: list[int], missing: list[int]) -> SimpleNamespace:
+    cov = {"files": {"a.py": {"executed_lines": executed, "missing_lines": missing}}}
+    return SimpleNamespace(base=SimpleNamespace(tests=SimpleNamespace(cov=cov)))
+
+
+def test_plan_goes_after_security_and_before_bugs():
+    found = [
+        finding("ruff", "F401"),
+        finding("bug", "hunt"),
+        finding("plan", "plan"),
+        finding("vuln", "y==3"),
+    ]
+    ordered = sorted(found, key=lambda f: kind_of(f).priority(f))
+    assert [f.kind for f in ordered] == ["vuln", "plan", "ruff", "bug"]
+
+
+def test_plan_is_hard_and_fixed_like_a_bug():
+    assert kinds.is_hard(plan_finding())
+    assert kind_of(plan_finding()).commit_type(plan_finding()) == "fix"
+    assert "PLAN.md must not be edited" in kind_of(plan_finding()).gate_note
+
+
+def test_plan_item_on_a_covered_line_is_attemptable_on_an_uncovered_one_not():
+    kind = kind_of(plan_finding())
+    job = job_with_cov([1, 2, 3], [9])
+    assert kind.attemptable(job, plan_finding(3))
+    assert not kind.attemptable(job, plan_finding(9))
+
+
+def test_plan_item_without_a_line_needs_some_coverage_in_the_file():
+    kind = kind_of(plan_finding(0))
+
+    def job(percent: float) -> SimpleNamespace:
+        cov = {"files": {"a.py": {"summary": {"percent_covered": percent}}}}
+        return SimpleNamespace(base=SimpleNamespace(tests=SimpleNamespace(cov=cov)))
+
+    assert kind.attemptable(job(40.0), plan_finding(0))
+    assert not kind.attemptable(job(0.0), plan_finding(0))
