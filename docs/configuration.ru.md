@@ -44,11 +44,11 @@ systemctl --user daemon-reload && systemctl --user enable --now greenkeep.timer
 ## Запустить и остановить сейчас
 
 ```bash
-greenkeep --boost 03:00 [--budget 15]   # буст до ближайших 03:00 и запуск прогона сейчас
+greenkeep --boost 03:00 [--budget 15]   # буст до ближайших 03:00 (местное время этой оболочки) и запуск прогона сейчас
 greenkeep --stop                        # пауза и остановка идущего прогона
 ```
 
-`--boost` пишет `~/.config/greenkeep/BOOST` (время конца со смещением и бюджет, одна строка); пока это время впереди, файл перекрывает `boost_until` и `boost_budget` из config.toml, который greenkeep не переписывает. Без `--budget` берётся `boost_budget`. Он удаляет PAUSE и выполняет `systemctl --user start --no-block greenkeep.service`. `--stop` сначала создаёт PAUSE (иначе часовой таймер снова запустит прогон), потом `systemctl --user stop greenkeep.service`. Продолжить: удалить `~/.config/greenkeep/PAUSE` или выполнить `greenkeep --boost HH:MM`. Если systemctl нет или он упал, печатается команда для ручного запуска, код выхода 1. Ни один флаг не принимает репо и `--push`.
+Время местное для этой оболочки, а по SSH на UTC-хосте оно не совпадает с юнитом: добавьте смещение, `--boost 02:59+05:00`. Буст дольше 23 часов печатает предупреждение. `--boost` пишет `~/.config/greenkeep/BOOST` (время конца со смещением и бюджет, одна строка); пока это время впереди, файл перекрывает `boost_until` и `boost_budget` из config.toml, который greenkeep не переписывает. Без `--budget` берётся `boost_budget`. Он удаляет PAUSE и выполняет `systemctl --user start --no-block greenkeep.service`. `--stop` сначала создаёт PAUSE (иначе часовой таймер снова запустит прогон), потом `systemctl --user stop greenkeep.service`. Продолжить: удалить `~/.config/greenkeep/PAUSE` или выполнить `greenkeep --boost HH:MM`. Если systemctl нет или он упал, печатается команда для ручного запуска, код выхода 1. Ни один флаг не принимает репо и `--push`.
 
 ## Дайджест, пауза, дашборд
 

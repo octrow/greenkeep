@@ -82,10 +82,34 @@ def close_issue(ws: Workspace, issue: int, reason: str) -> bool:
 
 
 def abandon(ws: Workspace, branch: str) -> bool:
-    """Close the PR of a branch whose merge was refused and delete the branch."""
-    return (
-        sh(["gh", "pr", "close", branch, "--delete-branch"], ws.root, check=False).returncode == 0
-    )
+    """Close the PR of a branch whose merge was refused and delete the branch. A branch with
+    no PR (a run killed between push and `pr create`) is deleted on its own."""
+    if sh(["gh", "pr", "close", branch, "--delete-branch"], ws.root, check=False).returncode == 0:
+        return True
+    sh(["git", "push", "origin", "--delete", branch], ws.root, check=False)  # may not exist
+    return False
+
+
+def merged_pr(ws: Workspace, branch: str) -> int | None:
+    """The PR GitHub merged from this branch, if any; None when gh fails too."""
+    out = sh(
+        [
+            "gh",
+            "pr",
+            "list",
+            "--head",
+            branch,
+            "--state",
+            "merged",
+            "--json",
+            "number",
+            "--jq",
+            ".[0].number // empty",
+        ],
+        ws.root,
+        check=False,
+    ).stdout.strip()
+    return int(out) if out.isdigit() else None
 
 
 def _repo(ws: Workspace) -> str:

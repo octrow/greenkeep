@@ -44,11 +44,11 @@ The unit runs `uv run` from a checkout in `~/dev/greenkeep`; for the installed t
 ## Start and stop now
 
 ```bash
-greenkeep --boost 03:00 [--budget 15]   # boost until the next 03:00 and start a run now
+greenkeep --boost 03:00 [--budget 15]   # boost until the next 03:00 (local time of this shell) and start a run now
 greenkeep --stop                        # pause and stop the running run
 ```
 
-`--boost` writes `~/.config/greenkeep/BOOST` (the end time with its offset and the budget, one line); while that time is ahead it overrides `boost_until` and `boost_budget` of config.toml, which greenkeep never rewrites. Without `--budget` it takes `boost_budget`. It removes PAUSE and runs `systemctl --user start --no-block greenkeep.service`. `--stop` creates PAUSE first (or the hourly timer would start the run again), then runs `systemctl --user stop greenkeep.service`. To resume: remove `~/.config/greenkeep/PAUSE` or run `greenkeep --boost HH:MM`. If systemctl is missing or fails, the command to run by hand is printed and the exit code is 1. Neither flag takes repos or `--push`.
+The time is the local time of this shell, which over SSH on a UTC host is not the unit's: add an offset, `--boost 02:59+05:00`. A boost longer than 23 hours prints a warning. `--boost` writes `~/.config/greenkeep/BOOST` (the end time with its offset and the budget, one line); while that time is ahead it overrides `boost_until` and `boost_budget` of config.toml, which greenkeep never rewrites. Without `--budget` it takes `boost_budget`. It removes PAUSE and runs `systemctl --user start --no-block greenkeep.service`. `--stop` creates PAUSE first (or the hourly timer would start the run again), then runs `systemctl --user stop greenkeep.service`. To resume: remove `~/.config/greenkeep/PAUSE` or run `greenkeep --boost HH:MM`. If systemctl is missing or fails, the command to run by hand is printed and the exit code is 1. Neither flag takes repos or `--push`.
 
 ## Digest, pause, dashboard
 

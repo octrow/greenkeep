@@ -7,6 +7,7 @@ Lives outside any repo (`~/.config/greenkeep/config.toml`): it names private rep
 from __future__ import annotations
 
 import logging
+import os
 import re
 import tomllib
 from dataclasses import dataclass, replace
@@ -88,12 +89,13 @@ class Config:
         return self.boost_budget if self.boosting(now) else self.budget_on(now.date())
 
 
-def load(path: Path = CONFIG_FILE) -> Config:
+def load(path: Path = CONFIG_FILE, *, boost_file: bool = True) -> Config:
     try:
         data = tomllib.loads(path.read_text())
     except (OSError, tomllib.TOMLDecodeError) as exc:
         raise ConfigError(f"cannot read {path}: {exc}") from exc
-    return _with_boost(_load_config(data, path))
+    cfg = _load_config(data, path)
+    return _with_boost(cfg) if boost_file else cfg
 
 
 def _load_config(data: dict, path: Path) -> Config:
@@ -115,7 +117,7 @@ def _with_boost(cfg: Config) -> Config:
         text = BOOST_FILE.read_text()
     except FileNotFoundError:
         return cfg
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         log.warning("cannot read %s: %s", BOOST_FILE, exc)
         return cfg
     try:
@@ -134,19 +136,26 @@ def _with_boost(cfg: Config) -> Config:
 
 def write_boost(path: Path, until: datetime, budget: int) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"{until.isoformat()} {budget}\n")
+    tmp = path.with_name(path.name + ".tmp")  # a reader never sees half a line
+    tmp.write_text(f"{until.isoformat()} {budget}\n")
+    os.replace(tmp, path)
 
 
 def parse_hhmm(text: str) -> time:
-    """`03:00` -> time(3, 0); ValueError for anything else."""
-    if not re.fullmatch(r"\d{1,2}:\d{2}", text):
-        raise ValueError(f"not a time like 03:00: {text}")
-    return time.fromisoformat(text.zfill(5))
+    """`03:00` -> time(3, 0), `03:00+05:00` -> the same with its offset; ValueError for
+    anything else."""
+    m = re.fullmatch(r"(\d{1,2}:\d{2})([+-]\d{2}:\d{2})?", text)
+    if not m:
+        raise ValueError(f"not a time like 03:00 or 03:00+05:00: {text}")
+    return time.fromisoformat(m[1].zfill(5) + (m[2] or ""))
 
 
 def next_local(at: time, now: datetime) -> datetime:
-    """The next time the clock shows `at` in now's zone: today if still ahead, else tomorrow."""
+    """The next time the clock shows `at`, in its own offset or else now's zone: today if
+    still ahead, else tomorrow."""
     # ponytail: the offset of `now` is kept; across a DST change the end is an hour off
+    if at.tzinfo:
+        now = now.astimezone(at.tzinfo)
     end = now.replace(hour=at.hour, minute=at.minute, second=0, microsecond=0)
     return end if end > now else end + timedelta(days=1)
 

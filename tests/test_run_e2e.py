@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from claude_cli import NotLoggedInError
 
-from greenkeep import dependabot, deps, github, llm, run, workspace
+from greenkeep import dependabot, deps, github, llm, repair, run, workspace
 from greenkeep.config import Target
 from greenkeep.core import DEFAULT_REVIEW_MODEL
 from greenkeep.digest import Digest
@@ -918,3 +918,167 @@ def test_a_hunt_that_always_parks_is_left_alone_after_two_runs(tmp_path, monkeyp
         run.run_repo(Target(str(src), hunt=True), opts, state, Digest())
     hunts = [c for c in calls if c.startswith(llm.HUNT_SYSTEM)]
     assert len(hunts) == 2  # each parked hunt counted as empty: the unchanged module is left alone
+
+
+class Killed(BaseException):
+    """What SIGTERM is to the run: no handler, nothing after this point happens."""
+
+
+class FakeGh:
+    """The `gh` calls a push run makes, on the real bare origin: a merge really lands on main."""
+
+    def __init__(self, monkeypatch) -> None:
+        self.prs: dict[str, dict] = {}  # head branch -> {"n", "state"}
+        self.issues: list[int] = []
+        self.closed_issues: list[int] = []
+        self.kill = ""  # "before_merge" | "after_merge": the next merge dies there
+        monkeypatch.setattr(github, "sh", self)
+
+    def __call__(self, cmd, cwd, *, check=True, timeout=0):
+        if cmd[0] == "git":  # `abandon` deleting a branch that has no PR
+            return workspace.sh(cmd, cwd, check=check)
+        assert cmd[0] == "gh", cmd
+        out = getattr(self, "_" + "_".join(cmd[1:3]).replace("-", "_"), self._ok)(cmd, cwd)
+        return subprocess.CompletedProcess(cmd, *out) if isinstance(out, tuple) else out
+
+    def _ok(self, cmd, cwd):
+        return 0, "", ""
+
+    def _issue_create(self, cmd, cwd):
+        self.issues.append(len(self.issues) + 1)
+        return 0, f"https://github.com/o/r/issues/{self.issues[-1]}\n", ""
+
+    def _issue_close(self, cmd, cwd):
+        self.closed_issues.append(int(cmd[3]))
+        return 0, "", ""
+
+    def _pr_list(self, cmd, cwd):
+        pr = self.prs.get(cmd[cmd.index("--head") + 1])
+        want = cmd[cmd.index("--state") + 1].upper()
+        return 0, str(pr["n"]) if pr and pr["state"] == want else "", ""
+
+    def _pr_create(self, cmd, cwd):
+        if self.kill == "before_create":
+            raise Killed
+        n = len(self.prs) + 1
+        self.prs[cmd[cmd.index("--head") + 1]] = {"n": n, "state": "OPEN"}
+        return 0, f"https://github.com/o/r/pull/{n}\n", ""
+
+    def _pr_merge(self, cmd, cwd):
+        pr = next(p for p in self.prs.values() if p["n"] == int(cmd[3]))
+        if self.kill == "before_merge":
+            raise Killed
+        pr["state"] = "MERGED"
+        git(cwd, "push", "-q", "origin", "HEAD:main")
+        if self.kill == "after_merge":
+            raise Killed
+        return 0, "", ""
+
+    def _pr_view(self, cmd, cwd):
+        return 0, "abc123\n", ""
+
+    def _pr_close(self, cmd, cwd):
+        pr = self.prs.get(cmd[3])
+        if not pr or pr["state"] != "OPEN":
+            return 1, "", "no pull requests found"
+        pr["state"] = "CLOSED"
+        git(cwd, "push", "-q", "origin", "--delete", cmd[3])
+        return 0, "", ""
+
+
+def push_run(src: Path, state: run.State) -> Digest:
+    digest = Digest()
+    run.run_repo(Target(str(src)), run.Options(True, 3, "x", False), state, digest)
+    return digest
+
+
+def killed_run(src: Path, state: run.State, gh: FakeGh, where: str) -> None:
+    gh.kill = where
+    with pytest.raises(Killed):
+        push_run(src, state)
+    gh.kill = ""
+
+
+def origin_branches(tmp_path: Path) -> set[str]:
+    return set(git(tmp_path / "origin.git", "branch", "--format=%(refname:short)").split())
+
+
+def test_a_run_killed_after_the_pr_opened_reuses_that_pr_next_time(tmp_path, monkeypatch):
+    src = make_repo(tmp_path, monkeypatch, {"demo.py": CODE, "tests/test_demo.py": TEST})
+    gh, state = FakeGh(monkeypatch), run.State(Path(":memory:"))
+    killed_run(src, state, gh, "before_merge")
+    [branch] = gh.prs
+    [fp] = [r["fp"] for r in state.rows()]
+    assert state.status("demo", fp) == "open"  # the killed run recorded nothing
+    digest = push_run(src, state)
+    assert list(gh.prs) == [branch] and gh.prs[branch] == {"n": 1, "state": "MERGED"}
+    assert len(digest.merged) == 1 and digest.merged[0].endswith("(PR #1)")
+    assert state.merged_today() == 1 and state.status("demo", fp) == "merged"
+    assert len(gh.issues) == 1  # the plan issue is not opened twice
+    assert "import os" not in git(tmp_path / "origin.git", "show", "main:demo.py")
+
+
+def test_a_run_killed_after_github_merged_closes_the_issue_next_time(tmp_path, monkeypatch):
+    src = make_repo(tmp_path, monkeypatch, {"demo.py": CODE, "tests/test_demo.py": TEST})
+    gh, state = FakeGh(monkeypatch), run.State(Path(":memory:"))
+    killed_run(src, state, gh, "after_merge")
+    [fp] = [r["fp"] for r in state.rows()]
+    digest = push_run(src, state)
+    assert gh.closed_issues == [1] and state.issue("demo", fp) is None
+    assert digest.merged == [] and len(gh.prs) == 1  # nothing worked twice
+    # the merge is found on GitHub and recorded: the budget counts it, the revert check watches it
+    assert state.status("demo", fp) == "merged" and state.merged_today() == 1
+    assert state.merges("demo") == [(fp, 1, "abc123")]
+
+
+def test_a_run_killed_with_a_pr_open_closes_it_when_the_finding_is_gone(tmp_path, monkeypatch):
+    src = make_repo(tmp_path, monkeypatch, {"demo.py": CODE, "tests/test_demo.py": TEST})
+    gh, state = FakeGh(monkeypatch), run.State(Path(":memory:"))
+    killed_run(src, state, gh, "before_merge")
+    [branch] = gh.prs
+    assert branch in origin_branches(tmp_path)
+    (src / "demo.py").write_text(CODE.replace("import os\n\n\n", ""))  # the owner fixed it
+    git(src, "commit", "-qam", "owner fix")
+    git(src, "push", "-q", "origin", "main")
+    push_run(src, state)
+    assert gh.closed_issues == [1]
+    assert gh.prs[branch]["state"] == "CLOSED" and branch not in origin_branches(tmp_path)
+
+
+def test_a_run_killed_between_push_and_pr_leaves_no_branch_when_the_finding_is_gone(
+    tmp_path, monkeypatch
+):
+    src = make_repo(tmp_path, monkeypatch, {"demo.py": CODE, "tests/test_demo.py": TEST})
+    gh, state = FakeGh(monkeypatch), run.State(Path(":memory:"))
+    killed_run(src, state, gh, "before_create")
+    [branch] = origin_branches(tmp_path) - {"main"}
+    (src / "demo.py").write_text(CODE.replace("import os\n\n\n", ""))
+    git(src, "commit", "-qam", "owner fix")
+    git(src, "push", "-q", "origin", "main")
+    push_run(src, state)
+    assert branch not in origin_branches(tmp_path) and gh.prs == {}
+
+
+def test_a_heal_killed_while_its_merge_waits_is_tried_again_and_reuses_its_pr(
+    tmp_path, monkeypatch
+):
+    src = make_repo(tmp_path, monkeypatch, RED)
+    fake_llm(monkeypatch, ["no"])
+    fake_agent(monkeypatch, {"demo.py": RED["demo.py"].replace("a - b", "a + b")})
+    gh, state = FakeGh(monkeypatch), run.State(Path(":memory:"))
+    killed_run(src, state, gh, "before_merge")
+    assert state.mark("heal:demo") == ""  # the mark waits for the merge's outcome
+    digest = push_run(src, state)
+    assert len(gh.prs) == 1 and next(iter(gh.prs.values()))["state"] == "MERGED"
+    assert digest.merged == ["demo: the test suite is green again (agent, PR #1)"]
+    assert state.mark("heal:demo") != ""
+
+
+def test_a_red_baseline_goes_to_the_owner_only_when_the_heal_tried_or_cannot_try():
+    d = Digest()
+    for why in (repair.FAILED, repair.HUNG, repair.NO_SLOT, repair.CRASHED):
+        run._red_baseline("demo", why, d)
+    assert len(d.owner) == 2 and len(d.problems) == 2
+    assert "did not fix" in d.owner[0] and "hang" in d.owner[1]
+    assert "no agent slot left, the next run" in d.problems[0]
+    assert "crashed" in d.problems[1] and "next run tries again" in d.problems[1]

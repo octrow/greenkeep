@@ -71,7 +71,7 @@ def ctl(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "PAUSE_FILE", tmp_path / "PAUSE")
     monkeypatch.setattr(cli, "BOOST_FILE", tmp_path / "BOOST")
     monkeypatch.setattr(cli, "_now", lambda: NOW)
-    monkeypatch.setattr(cli, "_config", lambda: None)
+    monkeypatch.setattr(cli, "_config", lambda **_: None)
     fake = Systemctl()
     monkeypatch.setattr(cli.subprocess, "run", fake)
     return fake
@@ -85,14 +85,51 @@ def test_boost_writes_the_file_unpauses_and_starts_the_service(ctl):
     assert ctl.calls == [(START, (False, True))]  # PAUSE was gone before systemctl ran
 
 
-def test_boost_without_a_budget_takes_the_configs(ctl, monkeypatch):
-    cfg = config.Config([], boost_budget=7)
-    monkeypatch.setattr(cli, "_config", lambda: cfg)
+def test_boost_without_a_budget_takes_the_configs_not_the_old_boost_files(
+    ctl, monkeypatch, tmp_path
+):
+    f = tmp_path / "config.toml"
+    f.write_text('repos = ["octrow/a"]\nboost_budget = 7\n')
+    monkeypatch.setattr(cli, "_config", lambda **kw: config.load(f, **kw))
+    config.BOOST_FILE.write_text("2099-01-01T00:00:00+05:00 99\n")  # a live earlier boost
     cli.main(["--boost", "23:45"])
     assert cli.BOOST_FILE.read_text() == "2026-12-10T23:45:00+05:00 7\n"
-    monkeypatch.setattr(cli, "_config", lambda: None)
+    monkeypatch.setattr(cli, "_config", lambda **_: None)
     cli.main(["--boost", "23:45"])
     assert cli.BOOST_FILE.read_text().endswith(f" {config.DEFAULT_BOOST_BUDGET}\n")
+
+
+def test_a_boost_file_that_is_not_utf8_is_ignored_and_can_be_overwritten(tmp_path):
+    config.BOOST_FILE.write_bytes(b"\xff\xfe 3")
+    assert config.load(cfg_file(tmp_path)).boost_budget == 7
+    config.write_boost(config.BOOST_FILE, datetime(2026, 12, 11, 3, 0, tzinfo=TZ), 5)
+    assert config.BOOST_FILE.read_text().endswith(" 5\n")
+    assert not config.BOOST_FILE.with_name("BOOST.tmp").exists()
+
+
+def test_an_explicit_offset_beats_the_shells_zone(ctl, monkeypatch, capsys):
+    utc_now = datetime(2026, 12, 10, 21, 30, tzinfo=UTC)  # a UTC host
+    monkeypatch.setattr(cli, "_now", lambda: utc_now)
+    cli.main(["--boost", "02:59+05:00"])
+    assert cli.BOOST_FILE.read_text() == "2026-12-11T02:59:00+05:00 15\n"
+    out = capsys.readouterr().out
+    assert "local time of this shell" not in out
+    cli.main(["--boost", "02:59"])
+    assert "local time of this shell" in capsys.readouterr().out
+    assert cli.BOOST_FILE.read_text() == "2026-12-11T02:59:00+00:00 15\n"
+
+
+def test_a_boost_of_almost_a_day_is_warned_about(ctl, capsys):
+    cli.main(["--boost", "23:29"])  # 1 minute past: the end is 23 h 59 m away
+    assert "warning" in capsys.readouterr().err
+    cli.main(["--boost", "03:00"])
+    assert "warning" not in capsys.readouterr().err
+
+
+def test_a_missing_systemctl_also_names_the_run_by_hand(ctl, monkeypatch, capsys):
+    monkeypatch.setattr(cli.subprocess, "run", Systemctl(missing=True))
+    cli.main(["--boost", "03:00"])
+    assert "greenkeep --push" in capsys.readouterr().err
 
 
 def test_stop_pauses_before_it_stops_the_service(ctl, capsys):
@@ -128,6 +165,11 @@ def test_a_failing_systemctl_gives_a_nonzero_exit_and_keeps_the_files(
         ["--boost", "03:00", "--push"],
         ["--stop", "octrow/a"],
         ["--stop", "--push"],
+        ["--stop", "--budget", "3"],
+        ["--boost", "03:00", "--keep"],
+        ["--boost", "03:00", "--model", "x"],
+        ["--stop", "--review-model", "x"],
+        ["--budget", "-1"],
     ],
 )
 def test_boost_and_stop_stand_alone(args):

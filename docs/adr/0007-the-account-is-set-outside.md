@@ -19,6 +19,6 @@ Decision (owner, 2026-12-10):
 ## Consequences
 
 - Taking the token away does not reach a run that has already started: a process reads its environment once. So the step that removes the token also stops the run, and the hourly timer starts the next one on the personal login. Without that, one call in flight at 03:00 can finish on the work account (the agent runs up to 30 minutes), and with `login_hours` gone the whole run would.
-- A run stopped in the middle of a pull request must leave nothing the next run cannot pick up; the tests pin this.
+- A run stopped in the middle of a pull request must leave nothing the next run cannot pick up. The tests pin the cases of a fix and of a heal; the pull request of a hunted bug killed before its merge is still open in PLAN.md.
 - Open, the owner's word: drop `login_hours` on the server, so every call is direct on the personal token and nothing depends on OmniRoute's login.
 - An event records whether a call was direct (`login`), not which account paid; that is known only from the window's times.

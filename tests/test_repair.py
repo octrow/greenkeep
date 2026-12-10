@@ -26,7 +26,8 @@ def test_a_hung_suite_is_not_healed(monkeypatch, tmp_path):
     monkeypatch.setattr(repair, "_fix", lambda *a: fixed.append(1) or ["a.py"])
     hung = SuiteRun(False, {}, "pytest timed out after 600s")
     opts = Options(True, 3, None, False, None)
-    assert not repair.heal(ws, hung, opts, State(Path(":memory:")), Digest()) and not fixed
+    assert repair.heal(ws, hung, opts, State(Path(":memory:")), Digest()) == repair.HUNG
+    assert not fixed
 
 
 def test_a_refused_heal_merge_closes_its_pr_and_returns_the_clone_to_base(monkeypatch, tmp_path):
@@ -40,5 +41,15 @@ def test_a_refused_heal_merge_closes_its_pr_and_returns_the_clone_to_base(monkey
     monkeypatch.setattr(github, "abandon", lambda ws, branch: closed.append(branch))
     digest = Digest()
     opts = Options(True, 3, SimpleNamespace(), False, None)
-    assert not repair.heal(ws, RED, opts, State(Path(":memory:")), digest)
+    assert repair.heal(ws, RED, opts, State(Path(":memory:")), digest) == repair.FAILED
     assert closed == ["greenkeep/heal-head"] and calls[-1] == ("reset",) and not digest.merged
+
+
+def test_a_heal_without_a_slot_or_after_a_crash_says_so_and_marks_nothing(monkeypatch, tmp_path):
+    ws, _ = heal_fixture(monkeypatch, tmp_path)
+    opts, state = Options(True, 3, None, False, None), State(Path(":memory:"))
+    full = Digest(escalated=["a", "b"])
+    assert repair.heal(ws, RED, opts, state, full) == repair.NO_SLOT
+    crashed = SuiteRun(False, {}, "Fatal Python error", crashed=True)
+    assert repair.heal(ws, crashed, opts, state, Digest()) == repair.CRASHED
+    assert state.mark("heal:demo") == ""

@@ -27,6 +27,8 @@ GATE_NOTE = (
 FAILURES = (GateFailure, WorkspaceError, ClaudeCliError, OSError, UnicodeError)
 OUTPUT_CHARS = 4000  # the end of the red run: the tracebacks and pytest's summary
 HEAL_TITLE = "fix: make the test suite green again"
+# what `heal` did: only FAILED and HUNG are for the owner; the rest passes with a later run
+MERGED, FAILED, HUNG, NO_SLOT, CRASHED = "merged", "failed", "hung", "no slot", "crashed"
 COUNTS = re.compile(r"(\d+) (passed|failed|errors?)\b")
 
 
@@ -91,16 +93,21 @@ def _tried(ws: Workspace, exc: Exception, what: str) -> None:
     log.info("%s: the agent did not fix %s: %s", ws.name, what, str(exc).splitlines()[0])
 
 
-def heal(ws: Workspace, tests: TestRun, opts: Options, state: State, digest: Digest) -> bool:
+def heal(ws: Workspace, tests: TestRun, opts: Options, state: State, digest: Digest) -> str:
     """One agent try per base-branch commit at a suite red on a clean clone; a crash is the
-    machine's, not the code's. True once the fix is merged (the next run works the repo)."""
+    machine's, not the code's. MERGED once the fix is merged (the next run works the repo),
+    else why it was not: FAILED (tried, here or on an earlier run), HUNG, NO_SLOT, CRASHED."""
     head = ws.git("rev-parse", "HEAD").strip()
     key = f"heal:{ws.name}"
-    if tests.crashed or state.mark(key) == head or not room(digest):
-        return False
+    if tests.crashed:
+        return CRASHED
+    if state.mark(key) == head:
+        return FAILED
+    if not room(digest):
+        return NO_SLOT
     if sum(counts(tests.output)) == 0:  # a hang: no count to hold the fix to, no test to keep
         log.info("%s: the suite is red without a test count (a hang?), not healed", ws.name)
-        return False
+        return HUNG
     digest.escalated.append(f"{ws.name}: red test suite")
     f = Finding(
         "red",
@@ -116,9 +123,9 @@ def heal(ws: Workspace, tests: TestRun, opts: Options, state: State, digest: Dig
     except FAILURES as exc:
         _tried(ws, exc, "the red suite")
         paths = []
-    state.set_mark(key, head)  # one try per commit
     if not paths:
-        return False
+        state.set_mark(key, head)  # one try per commit
+        return FAILED
     ws.git("add", "--", *paths)
     body = (
         f"The suite was red on a clean clone of {ws.base_branch} at {head[:10]}: "
@@ -133,9 +140,12 @@ def heal(ws: Workspace, tests: TestRun, opts: Options, state: State, digest: Dig
         if opts.push:
             github.abandon(ws, branch)
         ws.reset()
-        return False
+        state.set_mark(key, head)
+        return FAILED
+    # the mark only now: a run killed while the merge waited must try again, the PR is open
+    state.set_mark(key, head)
     digest.merged.append(f"{ws.name}: {f.title} (agent" + (f", PR #{pr})" if pr else ")"))
-    return True
+    return MERGED
 
 
 def _land(ws: Workspace, opts: Options, branch: str, body: str) -> int:

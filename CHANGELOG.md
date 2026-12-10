@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `--boost` takes an optional offset (`02:59+05:00`); without one it is the local time of the shell that runs it, and the command says so. A boost over 23 hours long prints a warning; a second `--boost` takes `boost_budget` from the config, not the earlier BOOST file; the file is written atomically and a non-UTF-8 one is ignored with a warning. `--budget` below 0 and flags that would do nothing with `--boost` or `--stop` are an argparse error.
+- A heal's mark is set only after its merge returned or failed, so a run killed while the merge waited tries again and reuses the open PR. A red baseline goes to "Needs you" only when the heal tried and failed or the suite hangs; no agent slot left or a crash stays a problem for the next run.
+- A run killed after GitHub merged a PR but before the state was written: the next run records that merge (watched by the revert check, counted in the budget). A branch pushed without a PR is deleted when its finding is gone.
+- The logged-out line carries the error's first line. A digest with a first-time readiness note is no longer dropped by the once-a-day rule.
 - `greenkeep --boost HH:MM [--budget N]` boosts until the next HH:MM and starts the scheduled run at once; `greenkeep --stop` pauses and stops it. The boost goes into `~/.config/greenkeep/BOOST`, which overrides `boost_until` and `boost_budget` while its time is ahead; config.toml is never rewritten.
 - A fix PR left open by a run that was stopped is closed, with its branch deleted, when its finding is gone by the next run (the owner fixed it).
 - The digest starts with "Needs you": readiness notes, the Actions billing line, a logged-out Claude (a usage limit stays a problem) and a baseline that stays red after the heal. The header counts them when there are any.

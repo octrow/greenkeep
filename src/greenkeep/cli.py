@@ -53,6 +53,8 @@ RUN_DEADLINE = timedelta(hours=3)
 UNREACHED = "unreached"  # the mark naming the repos the last run did not get to
 RUN_LOCK = DEFAULT_DB.with_name("run.lock")
 UNIT = "greenkeep.service"  # the scheduled run: --boost starts it, --stop stops it
+LOGGED_OUT = "Claude is logged out"  # the start of its "Needs you" line
+BOOST_WARN = timedelta(hours=23)  # a boost this long is a mistyped time
 UNAVAILABLE_TOLD = "unavailable-told"  # the mark: the day the owner last heard Claude is out
 
 
@@ -78,6 +80,13 @@ def _hhmm(text: str) -> time:
         raise argparse.ArgumentTypeError(str(exc)) from exc
 
 
+def _budget(text: str) -> int:
+    n = int(text)
+    if n < 0:
+        raise argparse.ArgumentTypeError(f"must not be below 0: {text}")
+    return n
+
+
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="greenkeep", description=__doc__)
     p.add_argument("repos", nargs="*", help="local checkouts or owner/name (default: config)")
@@ -86,7 +95,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         action="store_true",
         help="open issues/PRs and merge them (default: local dry run)",
     )
-    p.add_argument("--budget", type=int, help="merged fix PRs today (default: config)")
+    p.add_argument("--budget", type=_budget, help="merged fix PRs today (default: config)")
     p.add_argument("--model", default=DEFAULT_MODEL, help="Claude Code model that writes patches")
     p.add_argument(
         "--review-model",
@@ -101,8 +110,9 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument(
         "--boost",
         type=_hhmm,
-        metavar="HH:MM",
-        help="boost until the next HH:MM (with --budget N) and start the scheduled run now",
+        metavar="HH:MM[+OO:OO]",
+        help="boost until the next HH:MM, local time of this shell unless it has an offset "
+        "(02:59+05:00); with --budget N; starts the scheduled run now",
     )
     p.add_argument("--stop", action="store_true", help="pause and stop the scheduled run now")
     a = p.parse_args(argv)
@@ -110,6 +120,18 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         p.error("--boost and --stop cannot go together")
     if (a.boost or a.stop) and (a.repos or a.push):
         p.error("--boost and --stop take no repos and no --push")
+    idle = [
+        flag
+        for flag, given in (
+            ("--keep", a.keep),
+            ("--model", a.model != DEFAULT_MODEL),
+            ("--review-model", a.review_model != DEFAULT_REVIEW_MODEL),
+            ("--budget", a.stop and a.budget is not None),
+        )
+        if given
+    ]
+    if (a.boost or a.stop) and idle:
+        p.error(f"{', '.join(idle)} would do nothing with --boost/--stop")
     return a
 
 
@@ -149,9 +171,9 @@ def _boosting() -> bool:
         return False
 
 
-def _config() -> Config | None:
+def _config(boost_file: bool = True) -> Config | None:
     try:
-        return load()
+        return load() if boost_file else load(boost_file=False)
     except ConfigError:  # no config: a dry run on named repos needs none
         return None
 
@@ -184,7 +206,7 @@ def _run_all(targets: list[Target], opts: Options, state: State, scheduled: bool
                 log.warning("%s: %s; run stopped, the next hourly run tries again", t.name, exc)
                 # a usage limit passes by itself; a dead login waits for the owner
                 if isinstance(exc, NotLoggedInError):
-                    digest.owner.append(f"Claude is logged out (seen at {t.name}): log in")
+                    digest.owner.append(f"{LOGGED_OUT} (seen at {t.name}): log in; {first}")
                 else:
                     digest.problems.append(f"Claude unavailable at {t.name}, run stopped: {first}")
                 digest.limited = True
@@ -216,6 +238,8 @@ def _systemctl(*args: str) -> int:
         code = subprocess.run(cmd, check=False).returncode
     except OSError as exc:
         print(f"greenkeep: cannot run systemctl: {exc}", file=sys.stderr)
+        if args[0] == "start":
+            print("greenkeep: or run `greenkeep --push` directly", file=sys.stderr)
         code = 1
     if code:
         print(f"greenkeep: failed; run by hand: {' '.join(cmd)}", file=sys.stderr)
@@ -231,13 +255,16 @@ def _control(a: argparse.Namespace) -> int:
         code = _systemctl("stop")
         print(f"paused; to resume remove {PAUSE_FILE} or run greenkeep --boost HH:MM")
         return code
-    cfg = _config()
+    cfg = _config(boost_file=False)  # a second --boost must not inherit the first one's budget
     budget = a.budget if a.budget is not None else cfg.boost_budget if cfg else DEFAULT_BOOST_BUDGET
     until = next_local(a.boost, _now())
+    if until - _now() > BOOST_WARN:
+        print(f"greenkeep: warning: that boost lasts until {until.isoformat()}", file=sys.stderr)
     write_boost(BOOST_FILE, until, budget)
     PAUSE_FILE.unlink(missing_ok=True)  # a start means "not paused"
     code = _systemctl("start", "--no-block")
-    print(f"boost until {until.isoformat(timespec='minutes')}, budget {budget}")
+    zone = "" if a.boost.tzinfo else " (local time of this shell)"
+    print(f"boost until {until.isoformat(timespec='minutes')}{zone}, budget {budget}")
     return code
 
 
@@ -303,7 +330,9 @@ def _report(digest: Digest, opts: Options, state: State) -> None:
         return
     # Claude out (limit, dead login) and nothing done: the next hourly runs would only
     # repeat it, for days if the login is what died. Once a day
-    if digest.limited and not digest.merged and not digest.parked:
+    # a readiness note told for the first time is marked told: dropping it would lose it
+    notes = [o for o in digest.owner if not o.startswith(LOGGED_OUT)]
+    if digest.limited and not digest.merged and not digest.parked and not notes:
         today = date.today().isoformat()
         if state.mark(UNAVAILABLE_TOLD) == today:
             return

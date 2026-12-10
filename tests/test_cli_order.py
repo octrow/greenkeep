@@ -115,7 +115,7 @@ def run_stopped_by(monkeypatch, error) -> Digest:
 
 def test_a_logged_out_claude_needs_the_owner_but_a_usage_limit_passes_by_itself(monkeypatch):
     out = run_stopped_by(monkeypatch, NotLoggedInError("Not logged in"))
-    assert out.limited and out.problems == [] and "log in" in out.owner[0]
+    assert out.limited and out.problems == [] and "log in; Not logged in" in out.owner[0]
     limit = run_stopped_by(monkeypatch, UsageLimitError("claude hit a usage/rate limit"))
     assert limit.limited and limit.owner == [] and "Claude unavailable at a" in limit.problems[0]
 
@@ -227,11 +227,27 @@ def test_claude_out_for_the_day_is_told_once_not_every_hour(monkeypatch, tmp_pat
 
 def test_a_dead_login_is_told_once_a_day_too(monkeypatch, tmp_path):
     # the login item now sits in "Needs you"; the once-a-day rule still keys on `limited`
-    stopped = Digest(limited=True, owner=["Claude is logged out (seen at a): log in"])
+    stopped = Digest(
+        limited=True,
+        owner=["Claude is logged out (seen at a): log in"],
+        problems=["a: baseline tests are red"],
+    )
     sent = []
     for _ in range(2):
         scheduled_main(monkeypatch, tmp_path, sent, run_all=lambda *_: stopped)
     assert len(sent) == 1 and sent[0].splitlines()[2] == "Needs you:"
+    assert sent[0].index("Needs you:") < sent[0].index("Problems:")
+
+
+def test_a_stopped_run_with_a_new_readiness_note_is_not_dropped(monkeypatch, tmp_path):
+    # the note is marked told as it is added: a dropped digest would lose it for good
+    stopped = Digest(
+        limited=True, owner=["Claude is logged out (seen at a): log in", "a: no README"]
+    )
+    sent = []
+    for _ in range(2):
+        scheduled_main(monkeypatch, tmp_path, sent, run_all=lambda *_: stopped)
+    assert len(sent) == 2
 
 
 def test_a_stopped_run_that_merged_something_is_still_told(monkeypatch, tmp_path):

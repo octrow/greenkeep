@@ -113,10 +113,23 @@ def close_vanished(job: Job) -> None:
             why = "greenkeep no longer finds this, closing."
         else:
             continue
-        github.abandon(job.ws, _branch_of(fp))  # a PR a killed run left open would hang
+        _settle_branch(job, fp)
         if github.close_issue(job.ws, issue, why):
             bump("closed_issues")
             job.state.set(job.ws.name, fp, issue=None)
+
+
+def _settle_branch(job: Job, fp: str) -> None:
+    """A run killed mid-PR left one of two things: GitHub merged it before the state was
+    written (record the merge, so it is watched and spends the budget), or the PR is open or
+    only the branch is pushed (close and delete: nobody comes back to it)."""
+    branch = _branch_of(fp)
+    if pr := github.merged_pr(job.ws, branch):
+        sha = github.merge_sha(job.ws, pr)
+        job.state.set(job.ws.name, fp, status="merged", pr=pr, sha=sha)
+        append("merged", {"finding": fp, "model": "unknown (run killed)", "pr": pr, "sha": sha})
+    else:
+        github.abandon(job.ws, branch)
 
 
 def close_parked(job: Job) -> None:
@@ -534,6 +547,25 @@ def run_repo(target: Target, opts: Options, state: State, digest: Digest) -> Non
         )
 
 
+def _red_baseline(name: str, healed: str, digest: Digest) -> None:
+    """Only the owner can fix a red suite the heal tried or cannot try (a hang); no slot
+    this run or a crash passes with the next run."""
+    if healed == repair.NO_SLOT:
+        digest.problems.append(
+            f"{name}: baseline tests are red; no agent slot left, the next run tries a heal"
+        )
+    elif healed == repair.CRASHED:
+        digest.problems.append(
+            f"{name}: baseline tests crashed in a clean clone; the next run tries again"
+        )
+    elif healed == repair.HUNG:
+        digest.owner.append(f"{name}: baseline tests are red and hang, so they cannot be healed")
+    else:
+        digest.owner.append(
+            f"{name}: baseline tests are red in a clean clone, and the heal did not fix them"
+        )
+
+
 def _tend(
     ws: Workspace, target: Target, cooling: bool, opts: Options, state: State, digest: Digest
 ) -> None:
@@ -545,13 +577,11 @@ def _tend(
     sync(ws)
     tests = baseline_tests(ws)
     if not tests.ok:
-        if repair.heal(ws, tests, opts, state, digest):
-            return  # merged: the next run works the repo on a green suite
+        healed = repair.heal(ws, tests, opts, state, digest)
+        if healed == repair.MERGED:
+            return  # the next run works the repo on a green suite
         add(outcome="baseline_red", tests_tail=tests.output[-FEEDBACK_CHARS:])
-        # nothing later fixes it: the heal tried once for this commit; only the owner can
-        digest.owner.append(
-            f"{ws.name}: baseline tests are red in a clean clone, and the heal did not fix them"
-        )
+        _red_baseline(ws.name, healed, digest)
         return
     if opts.push:
         github.ensure_labels(ws)
