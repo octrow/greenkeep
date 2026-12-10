@@ -202,6 +202,23 @@ def test_a_broken_config_is_told_once_a_day(monkeypatch, tmp_path):
     assert len(sent) == 1 and "repos: expected a list" in sent[0]
 
 
+def test_claude_out_for_the_day_is_told_once_not_every_hour(monkeypatch, tmp_path):
+    # a dead login lasts until the owner logs in again: 24 runs a day would say the same
+    stopped = Digest(limited=True, problems=["Claude unavailable at a, run stopped: 401"])
+    sent = []
+    for _ in range(2):
+        scheduled_main(monkeypatch, tmp_path, sent, run_all=lambda *_: stopped)
+    assert len(sent) == 1 and "Claude unavailable" in sent[0]
+
+
+def test_a_stopped_run_that_merged_something_is_still_told(monkeypatch, tmp_path):
+    stopped = Digest(limited=True, merged=["a: fix (PR #1)"], problems=["Claude unavailable"])
+    sent = []
+    for _ in range(2):
+        scheduled_main(monkeypatch, tmp_path, sent, run_all=lambda *_: stopped)
+    assert len(sent) == 2
+
+
 def test_a_scheduled_run_backs_the_state_up_and_reports_a_failed_backup(monkeypatch, tmp_path):
     saved, sent = [], []
 

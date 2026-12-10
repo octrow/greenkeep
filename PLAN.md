@@ -124,6 +124,57 @@ E1. Сделано: `github.give_up`, `run.close_parked`, `run.revive_parked`; `
 | L4 | В `contrib/systemd/greenkeep.service` добавлены `MemoryHigh=3G`, `MemoryMax=4G` и `OOMPolicy=continue` (пик прогона 30.11 — 1,3 ГБ). На сервере три строки вписаны в юнит 2026-12-03 (у серверного юнита свои `TZ` и `claude.env`, целиком не копировать) | MEDIUM | сделано 2026-12-03 |
 | L3 | Нужен `claude-subprocess` с `max_turns` и `max_budget_usd`. Замок на `65c77a1`, нижняя граница `>=0.1.13`; у `0.1.13` с PyPI этих параметров нет, точную границу даст следующий релиз библиотеки | HIGH | сделано 2026-12-03 |
 
+### Вид находки `plan`: пункты PLAN.md как источник работы (план, 2026-12-10)
+
+Зачем: источники находок иссякли, а не умение. `state.db` сервера на 2026-12-10: в декабре влито только ruff (17); `bug` — 6, все в октябре; `untested` — 9 влито, 19 отложено. `events.jsonl` за 03–09.12: модель вызывалась в 3 днях из 7 (2, 20 и 4 вызова). Агент (E2), гейт, ревью и откат (E4) простаивают, а в PLAN.md ухоженных репо лежат открытые пункты с серьёзностью и `файл:строка` (разбор 11-05), которых greenkeep не читает.
+
+Решение владельца 2026-12-10: сначала E6, потом вид `plan` на пунктах, которые доказывает тест. Фичи без детерминированного судьи (экран, UX) не берём: остаются владельцу.
+
+| # | Что | Статус |
+|---|---|---|
+| P1 | E6 (раздел «Эскалация» выше): отложенные → `open`, эскалация, замер влито / сдались / расход. Сначала пробно на 1–2 находках. Список и помеха (мёртвый вход OmniRoute) — раздел «P1 (E6)» ниже | открыт: список готов, пробный прогон ждёт входа |
+| P2 | Сверить с ADR-0001: пункт PLAN.md пишет не модель в прогоне, значит источник детерминированный? Если нет — новый ADR | открыт |
+| P3 | Разбор PLAN.md репо: открытый пункт с путём к отслеживаемому файлу → находка `plan:<отпечаток текста>`. Пропуск: «владелец», «вопрос», «не подтверждено», пункт без пути | открыт |
+| P4 | Путь правки: агент пишет сначала падающий тест, потом правку; гейт как у `bug`; PR ставит ✅ в PLAN.md того же репо | открыт |
+| P5 | Пробный dry run на 1–2 пунктах, смотреть вывод, потом остальные | открыт |
+
+Первые кандидаты (взяты из PLAN.md этих репо 2026-12-10, с кодом не сверялись): RepoHarvester #1 (`.env` из не-git папки попадает в вывод); cursor-price HIGH #5 (после смены чата цифры прошлого, `extension.ts:121` — не Python, ждёт языкового плагина); work-hours-report fix #2 (расчёт занижен на 2,0 ч); market-sources (семафор `polite_http.py:229`, свой `PoliteClient` на город `olx/source.py:277`); olx-almaty-phone-analyzer #4, #5; buy-smarter #27, #29.
+
+Попутно (2026-12-10, проверить и закрыть): плоды #2 — у finance-insights CI зелёный 09.12 (`gh run list`), у linux-coding в последних запусках видны только `security` и `scorecard`; L2 — `cost` в событиях 03–09.12 равен 0, кроме 0,06 за 03.12: похоже, через OmniRoute не считается.
+
+### P1 (E6): вход в OmniRoute мёртв с 30.11; что сбрасывать (2026-12-10)
+
+Нашлось при подготовке пробного прогона. У соединения `claude` в OmniRoute на сервере (личный аккаунт, OAuth) с 2026-11-30 02:36 UTC ошибка `Refresh token consumed (invalid_grant)`; то же было 23.09, причина не выяснена. Вне окна Team (чт 21:00 – пт 03:00) каждый вызов модели висит ~185 с и кончается 401 «authentication expired — please reconnect in the dashboard». Проверено 10.12: `GET /api/providers` (`testStatus: expired`), прямой запрос к `/v1/messages`, вызов `omniroute run claude -- -p`.
+
+Что это стоило. 01–07.12 упали все 42 вызова модели вне окна (36 Sonnet, 6 Opus); прошли только 2 вызова 03.12 в окне Team. greenkeep считал каждый отказ попыткой: 11 находок отложены без единой настоящей попытки, три репо в cool-down до 14.12 (LaptopLoot, linux-coding, tg-bot-template). В тексте ошибки было видно только предупреждение OmniRoute про его `.env` (EACCES, не причина), сам 401 лежал в конверте ответа.
+
+Поправки к записям выше: цифры декабря в разделе «Вид находки `plan`» («модель вызывалась в 3 днях из 7») меряют мёртвый вход, а не иссякшие источники; `cost` = 0 в L2 — потому что вызовы падали. Вывод «источники иссякли» перепроверить после недели с рабочим входом.
+
+Сделано 10.12 (claude-cli `0c07fa2`, выложено; greenkeep — этим коммитом):
+- claude-cli (`~/dev/pylibs/claude-cli`): строка «Could not read …/omniroute/.env» — шум, как прочие строки OmniRoute; отказ в авторизации (`Failed to authenticate`, `API Error: 401`, `authentication expired`) → `NotLoggedInError` с подсказкой, где войти. Тесты: `tests/test_parsing.py`, `tests/test_runner.py`.
+- greenkeep: `llm.unavailable` уже ловит `NotLoggedInError`, прогон останавливается без счёта попыток. Чтобы почасовой повтор не слал то же сообщение сутками, `cli._report` говорит об этом раз в день (метка `unavailable-told`). Тест: `tests/test_cli_order.py`.
+- Замок greenkeep переведён на claude-cli `0c07fa2`. На сервере нужен `git pull`.
+
+Отложенные находки на сервере, 40 штук:
+
+| Группа | Сколько | Что с ними |
+|---|---|---|
+| A. Сгорели на мёртвом входе, настоящих попыток не было | 11 | вернуть в `open` с `attempts = 0` и снять три cool-down — после выкладки и рабочего входа |
+| B. Отложены до появления агента (до 05.11), агент не пробовал | 15 | это и есть бэклог E6 |
+| C. Агент уже пробовал на этом HEAD и не смог | 5 | не трогать, ждут изменения файла |
+| D. Зависимости (`outdated` 5, `vuln` 4), вид не эскалируется | 9 | не трогать, это путь E5 |
+
+- A: LaptopLoot `main.py`, `modules/data_extraction.py`, `modules/google_sheets.py`, `modules/natural_language_processor.py`; tg-bot-template C408 в `src/tgbot/alerts.py`, `tests/test_cache.py`, `tests/test_ladder.py`; linux-coding F841 и F821 в `tests/test_audit_race_fixes.py`; finance-insights `cli/bluecoins.py`; olx-almaty-phone-analyzer `src/enrichment/spec_enrichment.py`.
+- B: RepoHarvester `repoharvester_gui.py`; buy-smarter `db/repo.py`; chat-watch `bot/tests_e2e/helpers.py`, `make_session.py`; finance-insights SIM117 `tests/test_provider.py`; jobs `pipeline/bootstrap.py`, `gmail_api_client.py`; ollama-rename-files bug `rename_files.py:156`; olx-almaty-phone-analyzer `main.py`, `src/ai/cloud_llm.py`, `src/fetchers/listing_fetcher.py`; repo-scout `fake_stars.py`; tiktok-lazy-follower SIM103 `capture_policy.py`; `readme-usage` у market-sources и pycommons. Файлы на GitHub на месте (сверено 10.12); у pycommons раздел Usage уже есть — находка исчезнет сама.
+- C: buy-smarter E501 `test_fit_wish.py`; cc-bench `prepare.py`; tiktok-lazy-follower `gui/run_page.py`, `gui/videos.py`; tg-bot-template `readme-install` (агент 29.11: правка требует и `README.ru.md`, гейт не даёт).
+
+Эскалация в проде с 06.11: 13 запусков агента, 2 влито (cc-bench `gates.py`, finance-insights `bluecoins/export.py`), 5 настоящих отказов, 6 упали на мёртвом входе.
+
+Механика сброса B. Агент берёт 2 находки за прогон (`MAX_ESCALATIONS`); раньше остальные после неудачной попытки уходили в `_give_up` без агента. Правка в `run.work` (сделана 10.12, тест `test_a_run_escalates_at_most_twice_and_the_next_finding_waits_for_its_turn`): находка, которой не хватило слота агента, остаётся `open` и ждёт следующего прогона. Сам сброс не сделан: B → `open` с прежними `attempts = 3`: каждую ночь по одной попытке Sonnet на находку, первые две неудачные получают агента; 15 находок — до 8 ночей.
+
+Пробный прогон не сделан: вне окна Team модель недоступна, а запуск на сервере по таймеру мне не разрешён. Команда (без `--push`: состояние в памяти, PR нет; в окне Team или после починки входа), на сервере из `~/dev/greenkeep` с окружением юнита:
+`uv run greenkeep ~/dev/finance-insights octrow/RepoHarvester` — три находки (SIM117 и `cli/bluecoins.py`, `repoharvester_gui.py`). Смотреть: `~/.local/state/greenkeep/<дата>-manual.log` и события прогона в `events.jsonl` (`failures`, `merged`, `escalations`, `calls[].cost`).
+
 ## Надёжность сервера (system design review, 2026-11-05)
 
 Разбор по шагам `system-design`: одна VM, таймер и SQLite — правильная ступень для ~19 репо и ≤3 merge в день (napkin: ~0 req/s, «one good VPS»). Измерено на `oci-main`: 2 vCPU, 12 GB, полный прогон 63 мин (52 мин CPU), `state.db` 76 KB. Узкие места — не нагрузка, а две вещи ниже.

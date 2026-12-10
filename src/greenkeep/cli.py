@@ -35,6 +35,7 @@ PROBLEM_CHARS = 200
 RUN_DEADLINE = timedelta(hours=3)
 UNREACHED = "unreached"  # the mark naming the repos the last run did not get to
 RUN_LOCK = DEFAULT_DB.with_name("run.lock")
+UNAVAILABLE_TOLD = "unavailable-told"  # the mark: the day the owner last heard Claude is out
 
 
 @contextmanager
@@ -218,10 +219,17 @@ def _day_done(digest: Digest, targets: list[Target]) -> bool:
 
 def _report(digest: Digest, opts: Options, state: State) -> None:
     text = digest.text(max(opts.budget - state.merged_today(), 0))
-    if opts.push:
-        send(text)
-    else:
+    if not opts.push:
         log.info("%s", text)
+        return
+    # Claude out (limit, dead login) and nothing done: the next hourly runs would only
+    # repeat it, for days if the login is what died. Once a day
+    if digest.limited and not digest.merged and not digest.parked:
+        today = date.today().isoformat()
+        if state.mark(UNAVAILABLE_TOLD) == today:
+            return
+        state.set_mark(UNAVAILABLE_TOLD, today)
+    send(text)
 
 
 def _config_broken(exc: ConfigError, push: bool, state: State, started: date) -> int:

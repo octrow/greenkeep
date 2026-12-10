@@ -332,6 +332,7 @@ Branches:
 - any other Claude error (timeout, a call out of turns or budget, API 4xx such as "prompt is too long", unreadable reply) → counted like a bad change;
 - counted: attempts + 1, next attempt at once; dependency kinds park at once (`retries = False`); others park at 3;
 - parked, kind escalates (all but dependency kinds) and fewer than 2 escalations this run (`MAX_ESCALATIONS`, counted in `Digest.escalated`, which the digest text does not show) → the agent: `AGENT_MODEL` (Opus 5.5) at medium effort, 30 min, 150 turns, $15 (`AGENT_MAX_TURNS`, `AGENT_MAX_BUDGET_USD`), Claude Code with `Read,Grep,Glob,Edit,Write` and Bash only for `uv run pytest`, `uv run ruff`, `git diff`, `git status`, in the reset clone; its prompt has the finding, the kind's gate note and every failure of this run. Then its caches and an untracked `uv.lock` are cleaned; no change → failure "the agent changed nothing: <its last line>"; otherwise the same gate (step 19), review (step 20) and land (step 21). Merged → done. Failed (not unavailable) → its reason joins the list;
+- parked, kind escalates, but both agent slots of this run are spent → the clone is reset, the finding goes back to `open` with its attempts kept: the next run gives it one patcher attempt, and the agent if that fails (it is not given up before the agent tried);
 - parked and not merged by the agent → digest "Gave up", the clone is reset to the base branch (a refused merge left it on the fix commit), the PR of that branch closed and the branch deleted (push, #23, #25), the base HEAD kept as `parked_head`, issue labelled `greenkeep-gave-up` and closed with this run's one-line reasons (the agent's last), issue cleared in state;
 - timeout, or a call stopped by its own cap (every other role: 40 turns, $3 by the CLI's list-price count, `MAX_TURNS`, `MAX_BUDGET_USD`) → counted, then stop this finding for the run (to the agent if that was the last attempt), try the next candidate;
 - 2 parked in this repo in this run → cool-down 7 days (step 7) from the clone's HEAD, problem line "N findings parked in a row, cool-down until <date>", no more findings; Dependabot still runs.
@@ -357,7 +358,7 @@ Module: `dependabot`, `deps`, `github`, `repair`
 
 Decides: what one repo's exception does to the rest of the run.
 Branches:
-- Claude unavailable (step 22) → digest line "Claude unavailable at <repo>, run stopped: <reason>", `limited`, stop; the digest is sent, the day is not marked, the next hourly run tries again (and sends its digest too); the `unreached` mark names this repo and every later one (#21);
+- Claude unavailable (step 22) → digest line "Claude unavailable at <repo>, run stopped: <reason>", `limited`, stop; the digest is sent, the day is not marked, the next hourly run tries again; a stopped run with nothing merged and nothing parked is told once a day (mark `unavailable-told`, step 25); the `unreached` mark names this repo and every later one (#21);
 - anything else → log the traceback, first line to "Problems", next repo;
 - 3 h into the run (`RUN_DEADLINE`; systemd kills it at 4 h, and a killed run would start over every hour) → no further repo starts: problem line "run stopped after 3 h, not reached: <repos>", mark `unreached` (they go first next run), the day is still marked done.
 Only a scheduled run (push, no repos named) rewrites the `unreached` mark; a run on named repos leaves it, and a dry run writes only its in-memory state (#21).
@@ -369,6 +370,7 @@ Module: `cli`, `run`
 Decides: what the owner hears and whether the day counts as done.
 Text: counts and how long the run took (`took N min`), Merged (own and Dependabot), Gave up (parked), Needs you (owner notes), Problems (plus one line naming the repos whose CI GitHub did not start for billing), Quiet (clean, waiting, cooling), budget left.
 Branches:
+- push, `limited`, nothing merged and nothing parked, and mark `unavailable-told` is already today → nothing is sent (a dead login lasts for days; the hourly runs would repeat the same line); otherwise that mark is set to today and the digest goes out as below;
 - push → Telegram if `GREENKEEP_TG_BOT_TOKEN`/`CHAT_ID` are set and the send succeeds, else a desktop notification with the first line only; scheduled, not `limited`, and at least one repo cloned (or no repos) → mark `run` = the day the run started;
 - dry run → the log only.
 A run that cloned no repo (network down after boot or sleep) leaves the day open: the next hourly run tries again.
@@ -378,7 +380,7 @@ Module: `digest`, `cli`, `state`, `backup`
 ### Output
 
 GitHub: plan issues, squash-merged fix PRs, merged Dependabot PRs, `greenkeep-gave-up` labels on closed issues.
-`~/.local/share/greenkeep/state.db`: `finding` rows (status open/merged/parked/reverted, attempts, issue, PR, sha, parked_head) and `mark` rows (run, unreached, config-error, cool-down, hunt, heal, told, dependabot).
+`~/.local/share/greenkeep/state.db`: `finding` rows (status open/merged/parked/reverted, attempts, issue, PR, sha, parked_head) and `mark` rows (run, unreached, config-error, unavailable-told, cool-down, hunt, heal, told, dependabot).
 `~/.local/state/greenkeep/greenkeep.log`: INFO story plus DEBUG full failures and plans, 5 MB × 4 files.
 Module: `state`, `digest`, `cli`
 

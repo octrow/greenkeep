@@ -355,6 +355,13 @@ def work(job: Job, f: Finding) -> bool:
                 break  # up to 10 minutes each: the next attempt waits for tomorrow
     if job.state.status(job.ws.name, f.fingerprint) != "parked":
         return False
+    if kind_of(f).escalates and len(job.digest.escalated) >= MAX_ESCALATIONS:
+        # the agent's slots are spent: no giving up before it had its try. The next run's one
+        # patcher attempt parks it again, with a slot free. ponytail: heals and Dependabot
+        # share the slots; reserve one for findings if they starve the queue
+        job.ws.reset()
+        job.state.set(job.ws.name, f.fingerprint, status="open")
+        return False
     if _escalate(job, f, issue, reasons):
         return True
     _give_up(job, f, issue, reasons)

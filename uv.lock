@@ -236,7 +236,7 @@ wheels = [
 [[package]]
 name = "claude-subprocess"
 version = "0.1.13"
-source = { git = "https://github.com/octrow/claude-cli?branch=main#65c77a11f019073bea9d05319bb072d55ffb231e" }
+source = { git = "https://github.com/octrow/claude-cli?branch=main#0c07fa2b7e9a65d11f91d53574172980235b7a57" }
 
 [[package]]
 name = "click"

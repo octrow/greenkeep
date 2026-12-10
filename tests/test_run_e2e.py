@@ -674,15 +674,24 @@ def test_an_agent_that_changes_nothing_leaves_the_finding_parked(tmp_path, monke
     assert len(prompts) == 1 and state.status("demo", "untested:demo.py") == "parked"
 
 
-def test_a_run_escalates_at_most_twice(tmp_path, monkeypatch):
+def test_a_run_escalates_at_most_twice_and_the_next_finding_waits_for_its_turn(
+    tmp_path, monkeypatch
+):
     src = make_repo(tmp_path, monkeypatch, {"demo.py": BIG})
-    fake_llm(monkeypatch, ["no"])
+    fake = fake_llm(monkeypatch, ["no"])
     prompts = fake_agent(monkeypatch, {})
     state = run.State(Path(":memory:"))
     digest = Digest(escalated=["a: x", "b: y"])
     opts = run.Options(push=False, budget=3, model="x", keep=True)
     run.run_repo(Target(str(src)), opts, state, digest)
-    assert not prompts and state.status("demo", "untested:demo.py") == "parked"
+    # no slot left: not given up before the agent had its try
+    assert not prompts and not digest.parked
+    assert state.is_workable("demo", "untested:demo.py")
+    assert state.attempts("demo", "untested:demo.py") == run.MAX_ATTEMPTS
+    # the next run has a slot: one more patcher attempt, then the agent
+    run.run_repo(Target(str(src)), opts, state, Digest())
+    assert len(prompts) == 1 and len(fake.patch_prompts) == run.MAX_ATTEMPTS + 1
+    assert state.status("demo", "untested:demo.py") == "parked"
 
 
 RED = {
