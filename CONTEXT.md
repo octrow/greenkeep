@@ -37,7 +37,7 @@ One concrete problem reported by a deterministic tool (linter, type checker, sec
 _Avoid_: issue (reserved for GitHub Issues), bug, suggestion
 
 **Plan item**:
-An open `- [ ]` item in a tended repo's own PLAN.md that names a tracked Python file; a finding of kind `plan`. It is fixed like a hunted bug (a test that fails before the fix is the proof), and greenkeep ticks it itself in the fix commit.
+An open `- [ ]` item under a bugs heading in a tended repo's own PLAN.md that names one tracked Python source file; a finding of kind `plan`. It is fixed like a hunted bug (a test that fails before the fix is the proof), and greenkeep ticks it itself in the fix commit.
 _Avoid_: TODO, task
 
 **Plan issue**:
@@ -101,7 +101,7 @@ A greenkeep merge taken back: by someone, or by greenkeep itself with a plain `g
 _Avoid_: rollback, auto-pause, circuit breaker
 
 **Bug hunt**:
-The optional mode where an LLM searches one module for bugs itself (Hunter → Skeptic) once a tended repo has no other workable finding; each bug that survives is fixed as a test-first fix, and the test failing before the fix is the referee.
+The optional mode where an LLM searches one module for bugs itself (Hunter → Skeptic) once a tended repo has no workable plan item, security finding or bug-priority lint (it goes before missing tests and style); each bug that survives is fixed as a test-first fix, and the test failing before the fix is the referee.
 _Avoid_: free agent, exploration mode
 
 ### Roles

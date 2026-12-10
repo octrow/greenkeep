@@ -75,7 +75,7 @@ def _percent(cov: dict, path: str) -> float:
 
 
 # where the patcher fails most: new tests for untested code, bug fixes, complexity refactors
-HARD_KINDS = frozenset({"untested", "bug", "plan"})
+HARD_KINDS = frozenset({"untested", "bug"})
 HARD_RULES = frozenset({"C901", "PLR0912", "PLR0915"})
 
 

@@ -284,7 +284,6 @@ def test_plan_goes_after_security_and_before_bugs():
 
 
 def test_plan_is_hard_and_fixed_like_a_bug():
-    assert kinds.is_hard(plan_finding())
     assert kind_of(plan_finding()).commit_type(plan_finding()) == "fix"
     assert "PLAN.md must not be edited" in kind_of(plan_finding()).gate_note
 

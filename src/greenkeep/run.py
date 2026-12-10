@@ -148,8 +148,7 @@ def _vanished(job: Job, fp: str, packages: set[str]) -> bool:
         return fp.rsplit(":", 1)[0] in packages
     if kind == "untested":
         return _measured(job.base.tests)
-    return kind != "bug"  # bugs come from a hunt, never from a baseline; a plan item is gone
-    # once it is ticked, removed or reworded
+    return kind != "bug"  # bugs come from a hunt, never from a baseline
 
 
 def _check_no_new_lint(job: Job, paths: list[str]) -> None:
@@ -449,6 +448,11 @@ def _work_repo(job: Job, hunting: bool = False) -> None:
             return
         if job.state.status(job.ws.name, f.fingerprint) != "parked":
             continue  # timed out: it waits for the next run, the repo is not to blame
+        if f.kind in ("bug", "plan"):
+            # a park says the claim was wrong, not that the repo is broken: it neither counts
+            # toward the cool-down nor resets the count, or hunted bugs and plan items, which
+            # now go first, would keep the repo's tests waiting a week
+            continue
         parked_in_a_row += 1
         if parked_in_a_row >= MAX_PARKED_IN_A_ROW:
             # the repo, not the findings, is likely the problem: stop paying for it

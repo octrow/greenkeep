@@ -23,7 +23,7 @@ repos = [
   "~/dev/my-repo",
   "owner/name-without-local-checkout",
   { path = "~/dev/monorepo", tests = "app" },  # the suite runs from app/, not the root
-  { path = "~/dev/lib", hunt = true },  # bug hunt once nothing else is left to do
+  { path = "~/dev/lib", hunt = true },  # bug hunt, before tests and style, when no plan item or lint bug waits
 ]
 focus = ["~/dev/my-repo"]   # optional: these run first every run
 ```

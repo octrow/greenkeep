@@ -12,17 +12,19 @@ TRACKED = {
     "tests/test_a.py",
     "backend/tests/test_b.py",
     "README.md",
+    "tests/helpers.py",
+    "src/pkg/helpers.py",
 }
 
 
-def ws_with(tmp_path, text: str, name: str = "PLAN.md"):
+def ws_with(tmp_path, text: str, name: str = "PLAN.md", bare: bool = False):
     (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
-    (tmp_path / name).write_text(text)
+    (tmp_path / name).write_text(text if bare else f"## Bugs\n{text}")
     return SimpleNamespace(root=tmp_path, tracked=lambda: frozenset(TRACKED))
 
 
 def test_an_open_item_with_path_and_line_is_a_finding(tmp_path):
-    ws = ws_with(tmp_path, "# Plan\n\n- [ ] `src/a.py:42` crashes on empty input\n")
+    ws = ws_with(tmp_path, "- [ ] `src/a.py:42` crashes on empty input\n")
     (f,) = plan.collect(ws)
     assert (f.kind, f.rule, f.path, f.line) == ("plan", "plan", "src/a.py", 42)
     assert f.message == "`src/a.py:42` crashes on empty input"
@@ -57,6 +59,10 @@ def test_the_line_is_the_first_number_of_the_suffix(tmp_path, token, line):
         "`test_a.py` a test file by its basename",
         "`backend/tests/test_b.py:215` a test file",
         "not confirmed live `src/a.py`",
+        "#7 ✅ 2026-11-05 half done `src/a.py`",
+        "two files `src/a.py:1`, `src/b.py:2`",
+        "#4, #5 two bugs in `src/a.py`",
+        "`helpers.py` is ambiguous with its test twin",
         "`src/a.py:3` вопрос владельцу",
         "`src/a.py:3` the Owner decides",
         "`src/a.py:3` unconfirmed claim",
@@ -99,17 +105,17 @@ def test_tick_rewrites_only_the_item_found_by_its_fingerprint(tmp_path):
     ws = ws_with(tmp_path, text)
     f = plan.collect(ws)[1]
     # the line moved since the baseline: the fingerprint still finds it
-    (tmp_path / "PLAN.md").write_text("new line\n" + text)
+    (tmp_path / "PLAN.md").write_text("## Bugs\nnew line\n" + text)
     assert plan.tick(tmp_path, f.fingerprint, "2026-12-10") == "PLAN.md"
     assert (tmp_path / "PLAN.md").read_text() == (
-        "new line\n- [ ] other `src/b.py`\n\n  - [x] ✅ 2026-12-10 bug `src/a.py:1`\n"
+        "## Bugs\nnew line\n- [ ] other `src/b.py`\n\n  - [x] ✅ 2026-12-10 bug `src/a.py:1`\n"
     )
 
 
 def test_tick_of_a_missing_item_changes_nothing(tmp_path):
     ws_with(tmp_path, "- [ ] bug `src/a.py:1`\n")
     assert plan.tick(tmp_path, "plan:nope", "2026-12-10") is None
-    assert (tmp_path / "PLAN.md").read_text() == "- [ ] bug `src/a.py:1`\n"
+    assert (tmp_path / "PLAN.md").read_text() == "## Bugs\n- [ ] bug `src/a.py:1`\n"
 
 
 def test_a_basename_or_path_tail_names_the_one_tracked_file_ending_with_it(tmp_path):
@@ -123,3 +129,34 @@ def test_a_test_path_or_an_ambiguous_token_is_passed_over_for_the_next_one(tmp_p
     text = "- [ ] `tests/test_a.py:1` and `dup.py` and `a.py:9`\n"
     (f,) = plan.collect(ws_with(tmp_path, text))
     assert (f.path, f.line) == ("src/a.py", 9)
+
+
+def test_only_items_under_a_bugs_heading_are_read(tmp_path):
+    text = (
+        "# Plan\n- [ ] `src/a.py` top\n## Plans and features\n- [ ] `src/a.py` feature\n"
+        "## Баги\n- [ ] `src/b.py` bug\n### Details\n- [ ] `src/b.py:2` deeper\n"
+        "## Ideas\n- [ ] `src/a.py` idea\n# Bugs again\n- [ ] `src/a.py:5` last\n"
+    )
+    found = plan.collect(ws_with(tmp_path, text, bare=True))
+    assert [f.line for f in found] == [0, 2, 5]
+    assert plan.collect(ws_with(tmp_path, "# Plan\n- [ ] `src/a.py` x\n", bare=True)) == []
+
+
+def test_fenced_lines_are_not_items_or_headings(tmp_path):
+    text = "```\n- [ ] `src/a.py` in a fence\n```\n~~~\n## Ideas\n~~~\n- [ ] `src/b.py` real\n"
+    found = plan.collect(ws_with(tmp_path, text))
+    assert [f.path for f in found] == ["src/b.py"]
+
+
+def test_tick_keeps_every_other_byte_crlf_stray_bytes_and_unicode_separators(tmp_path):
+    body = (
+        b"## Bugs\r\nlatin-1 \xe9 here\r\n- [ ] first `src/a.py:1` has a\xe2\x80\xa8separator\r\n"
+        b"- [ ] second `src/b.py`\r\n\x0c\r\n"
+    )
+    (tmp_path / "PLAN.md").write_bytes(body)
+    ws = SimpleNamespace(root=tmp_path, tracked=lambda: frozenset(TRACKED))
+    found = plan.collect(ws)
+    assert [f.path for f in found] == ["src/a.py", "src/b.py"]
+    assert plan.tick(tmp_path, found[0].fingerprint, "2026-12-10") == "PLAN.md"
+    want = body.replace(b"- [ ] first", "- [x] ✅ 2026-12-10 first".encode())
+    assert (tmp_path / "PLAN.md").read_bytes() == want

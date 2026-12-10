@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- New finding kind `plan`: an open `- [ ]` item under a bugs heading of the tended repo's own PLAN.md that names one tracked Python file. It is fixed like a hunted bug (a new test that fails before the fix is the proof), and greenkeep ticks the item itself in the fix commit. It goes right after security.
+- Work order inside a repo: plan items, then bugs (urgent lint, hunted), then missing tests, then the rest. The hunt now runs before the tests and style candidates when no plan item, security finding or bug-priority lint is waiting, so under a boost it no longer starves behind style lint.
+- A parked `bug` or `plan` finding no longer counts toward the two-in-a-row cool-down.
+
 ## 0.2.6 - 2026-11-05
 
 - Each repo run writes one JSON line to `events.jsonl`: outcome, Claude and `gh` calls, and the traceback on failure. Per-step log lines are folded into it.
@@ -83,7 +89,7 @@ All changes, newest first:
 - A ruff rule ranks by its whole letter prefix: `SIM` findings ranked as `S` (security) before, so they went first and got `fix:` subjects.
 - Claude Code is called directly (`claude -p`), not through OmniRoute: the account the local Claude Code is logged in to pays. Through OmniRoute every call went to the one Claude account OmniRoute held (the owner's Pro), not the Team seat the owner chose. Models are plain ids again (`claude-sonnet-5-5`, `claude-opus-5-5`).
 - Outdated dependencies are left to Dependabot in a repo whose `.github/dependabot.yml` updates `uv` or `pip`: both opened the same bumps (4 Dependabot PRs closed as duplicates), and only Dependabot edits an `==` pin, which `uv lock --upgrade-package` cannot move past (all 5 bumps in jobs were parked). Vulnerabilities stay with greenkeep: it merges them the same day.
-- During a boost every tended repo bug-hunts once nothing else is left, not only those with `hunt = true`.
+- During a boost every tended repo bug-hunts (before tests and style, once no plan item or lint bug waits), not only those with `hunt = true`.
 - Boost: `boost_until` (a time with its offset) and `boost_budget` (default 15) in the config. Until then every hourly firing is a run and the budget is `boost_budget`, for nights when the owner wants to spend more of the subscription.
 - Claude's usage limit stops the run at the repo that hit it (before, each later repo cloned, synced and ran its suite only to hit it too: 8 repos on 2026-10-26) and leaves the day open, so the next hourly firing tries again.
 - Dependabot: after its own fixes, greenkeep merges the repo's open Dependabot PRs whose every `from X to Y` is a same-major update (same minor for 0.x), once its local suite passes on the PR's head (up to 3 per repo per run; a red head is not retried until Dependabot pushes again). Actions-only PRs merge only on green checks. CI in the private repos no longer starts (no Actions minutes), and 34 such PRs had piled up. Majors stay with the owner; these merges spend no budget.

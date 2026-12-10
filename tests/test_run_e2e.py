@@ -763,7 +763,7 @@ def plan_run(tmp_path, monkeypatch, patch: str) -> tuple[run.State, FakeLLM, Pat
     files = {
         "demo.py": CLAMP,
         "tests/test_demo.py": CLAMP_TEST,
-        "PLAN.md": f"# Plan\n\n- [ ] {PLAN_ITEM}\n",
+        "PLAN.md": f"## Bugs\n\n- [ ] {PLAN_ITEM}\n",
     }
     src = make_repo(tmp_path, monkeypatch, files)
     fake = fake_llm(monkeypatch, [patch])
@@ -776,7 +776,7 @@ def test_a_plan_item_is_fixed_test_first_and_ticked_in_the_same_commit(tmp_path,
         tmp_path, monkeypatch, FIX + bug_test("assert clamp(11, 0, 10) == 10")
     )
     assert state.merged_today() == 1
-    assert (clone / "PLAN.md").read_text() == f"# Plan\n\n{TODAY_TICK}{PLAN_ITEM}\n"
+    assert (clone / "PLAN.md").read_text() == f"## Bugs\n\n{TODAY_TICK}{PLAN_ITEM}\n"
     assert set(git(clone, "show", "--name-only", "--format=", "HEAD").split()) == {
         "PLAN.md",
         "demo.py",
@@ -845,3 +845,35 @@ def test_a_hunt_that_finds_nothing_leaves_the_order_as_it_was(monkeypatch):
 def test_the_cut_applies_to_the_list_with_the_hunted_bugs_in_it(monkeypatch):
     worked, _ = work_order(monkeypatch, [TESTS, STYLE], [BUG], limit=2)
     assert worked == ["hunted", "tests"]
+
+
+def parked_in_a_row(monkeypatch, kinds_in_order: list[Finding]) -> list[str]:
+    """The cool-downs `_work_repo` sets when every finding it works gets parked."""
+    cooled = []
+    monkeypatch.setattr(run, "_ordered", lambda job, hunting: kinds_in_order)
+    monkeypatch.setattr(run, "_within_budget", lambda job, f: True)
+    monkeypatch.setattr(run, "work", lambda job, f: False)
+    monkeypatch.setattr(run, "tool_head", lambda: "t")
+    job = SimpleNamespace(
+        ws=SimpleNamespace(name="r", git=lambda *a: "head"),
+        state=SimpleNamespace(
+            status=lambda *a: "parked", cool_down=lambda *a: cooled.append(1) or "soon"
+        ),
+        digest=SimpleNamespace(clean=0, waiting=[], problems=[]),
+    )
+    run._work_repo(job)
+    return cooled
+
+
+@pytest.mark.parametrize("kind", ["bug", "plan"])
+def test_parked_bugs_and_plan_items_do_not_cool_the_repo_down(monkeypatch, kind):
+    parked = [kind_finding(kind, "x"), kind_finding(kind, "y"), kind_finding(kind, "z")]
+    assert parked_in_a_row(monkeypatch, parked) == []
+    mixed = [kind_finding(kind, "x"), kind_finding("ruff", "E1"), kind_finding(kind, "y")]
+    assert parked_in_a_row(monkeypatch, [*mixed, kind_finding("ruff", "E2")]) == [1]
+
+
+def test_two_parked_lint_findings_still_cool_the_repo_down(monkeypatch):
+    assert parked_in_a_row(
+        monkeypatch, [kind_finding("ruff", "E1"), kind_finding("ruff", "E2")]
+    ) == [1]
