@@ -94,11 +94,11 @@ def hunt(job: Job) -> list[Finding]:
         if f and job.state.is_workable(job.ws.name, f.fingerprint)
     ]
     if not found:
-        _record_empty_hunt(job, path)
+        record_empty_hunt(job, path)
     return found
 
 
-def _record_empty_hunt(job: Job, path: str) -> None:
+def record_empty_hunt(job: Job, path: str) -> None:
     job.state.set_mark(_mark(job, path), f"{_sha(job, path)} {_empty_hunts(job, path) + 1}")
 
 

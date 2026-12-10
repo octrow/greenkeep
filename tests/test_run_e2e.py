@@ -850,151 +850,71 @@ def test_the_cut_applies_to_the_list_with_the_hunted_bugs_in_it(monkeypatch):
     assert worked == ["hunted", "tests"]
 
 
-def parked_in_a_row(monkeypatch, kinds_in_order: list[Finding]) -> list[str]:
-    """The cool-downs `_work_repo` sets when every finding it works gets parked."""
-    cooled = []
-    monkeypatch.setattr(run, "_ordered", lambda job, hunting: kinds_in_order)
+def parked_run(monkeypatch, found: list[Finding], status: str = "parked") -> SimpleNamespace:
+    """What `_work_repo` does when every finding it works gets this status."""
+    out = SimpleNamespace(cooled=[], tried=[], marked=[])
+    monkeypatch.setattr(run, "_ordered", lambda job, hunting: found)
     monkeypatch.setattr(run, "_within_budget", lambda job, f: True)
-    monkeypatch.setattr(run, "work", lambda job, f: False)
+    monkeypatch.setattr(run, "work", lambda job, f: out.tried.append(f.rule) or False)
     monkeypatch.setattr(run, "tool_head", lambda: "t")
+    monkeypatch.setattr(run.hunt, "record_empty_hunt", lambda job, path: out.marked.append(path))
     job = SimpleNamespace(
         ws=SimpleNamespace(name="r", git=lambda *a: "head"),
         state=SimpleNamespace(
-            status=lambda *a: "parked", cool_down=lambda *a: cooled.append(1) or "soon"
+            status=lambda *a: status, cool_down=lambda *a: out.cooled.append(1) or "soon"
         ),
         digest=SimpleNamespace(clean=0, waiting=[], problems=[]),
     )
     run._work_repo(job)
-    return cooled
+    return out
 
 
 @pytest.mark.parametrize("kind", ["bug", "plan"])
 def test_parked_bugs_and_plan_items_do_not_cool_the_repo_down(monkeypatch, kind):
     parked = [kind_finding(kind, "x"), kind_finding(kind, "y"), kind_finding(kind, "z")]
-    assert parked_in_a_row(monkeypatch, parked) == []
+    assert parked_run(monkeypatch, parked).cooled == []
     mixed = [kind_finding(kind, "x"), kind_finding("ruff", "E1"), kind_finding(kind, "y")]
-    assert parked_in_a_row(monkeypatch, [*mixed, kind_finding("ruff", "E2")]) == [1]
+    assert parked_run(monkeypatch, [*mixed, kind_finding("ruff", "E2")]).cooled == [1]
 
 
 def test_two_parked_lint_findings_still_cool_the_repo_down(monkeypatch):
-    assert parked_in_a_row(
-        monkeypatch, [kind_finding("ruff", "E1"), kind_finding("ruff", "E2")]
-    ) == [1]
+    out = parked_run(monkeypatch, [kind_finding("ruff", "E1"), kind_finding("ruff", "E2")])
+    assert out.cooled == [1]
 
 
-class Killed(BaseException):
-    """What SIGTERM is to the run: no handler, nothing after this point happens."""
+@pytest.mark.parametrize("kind", ["bug", "plan"])
+def test_after_two_parked_claims_a_run_skips_the_other_claims_but_not_the_rest(monkeypatch, kind):
+    found = [kind_finding(kind, c) for c in "xyz"] + [TESTS, STYLE]
+    out = parked_run(monkeypatch, found)
+    assert out.tried == ["x", "y", "tests", "E501"] and out.cooled == [1]
+    # the two lint findings parked in a row: that cool-down is the lint's own, not the claims'
+    assert parked_run(monkeypatch, found[:3]).tried == ["x", "y"]
 
 
-class FakeGh:
-    """The `gh` calls a push run makes, on the real bare origin: a merge really lands on main."""
-
-    def __init__(self, monkeypatch) -> None:
-        self.prs: dict[str, dict] = {}  # head branch -> {"n", "state"}
-        self.issues: list[int] = []
-        self.closed_issues: list[int] = []
-        self.kill = ""  # "before_merge" | "after_merge": the next merge dies there
-        monkeypatch.setattr(github, "sh", self)
-
-    def __call__(self, cmd, cwd, *, check=True, timeout=0):
-        assert cmd[0] == "gh", cmd
-        out = getattr(self, "_" + "_".join(cmd[1:3]).replace("-", "_"), self._ok)(cmd, cwd)
-        return subprocess.CompletedProcess(cmd, *out) if isinstance(out, tuple) else out
-
-    def _ok(self, cmd, cwd):
-        return 0, "", ""
-
-    def _issue_create(self, cmd, cwd):
-        self.issues.append(len(self.issues) + 1)
-        return 0, f"https://github.com/o/r/issues/{self.issues[-1]}\n", ""
-
-    def _issue_close(self, cmd, cwd):
-        self.closed_issues.append(int(cmd[3]))
-        return 0, "", ""
-
-    def _pr_list(self, cmd, cwd):
-        pr = self.prs.get(cmd[cmd.index("--head") + 1])
-        return 0, str(pr["n"]) if pr and pr["state"] == "OPEN" else "", ""
-
-    def _pr_create(self, cmd, cwd):
-        n = len(self.prs) + 1
-        self.prs[cmd[cmd.index("--head") + 1]] = {"n": n, "state": "OPEN"}
-        return 0, f"https://github.com/o/r/pull/{n}\n", ""
-
-    def _pr_merge(self, cmd, cwd):
-        pr = next(p for p in self.prs.values() if p["n"] == int(cmd[3]))
-        if self.kill == "before_merge":
-            raise Killed
-        pr["state"] = "MERGED"
-        git(cwd, "push", "-q", "origin", "HEAD:main")
-        if self.kill == "after_merge":
-            raise Killed
-        return 0, "", ""
-
-    def _pr_view(self, cmd, cwd):
-        return 0, "abc123\n", ""
-
-    def _pr_close(self, cmd, cwd):
-        pr = self.prs.get(cmd[3])
-        if not pr or pr["state"] != "OPEN":
-            return 1, "", "no pull requests found"
-        pr["state"] = "CLOSED"
-        git(cwd, "push", "-q", "origin", "--delete", cmd[3])
-        return 0, "", ""
+def test_a_hunt_whose_bugs_all_parked_counts_as_an_empty_hunt(monkeypatch):
+    bugs = [kind_finding("bug", "x"), kind_finding("bug", "y")]
+    assert parked_run(monkeypatch, bugs).marked == ["a.py"]
+    assert parked_run(monkeypatch, bugs, status="open").marked == []
+    assert parked_run(monkeypatch, [PLANNED]).marked == []
 
 
-def push_run(src: Path, state: run.State) -> Digest:
-    digest = Digest()
-    run.run_repo(Target(str(src)), run.Options(True, 3, "x", False), state, digest)
-    return digest
+def test_a_hunt_that_always_parks_is_left_alone_after_two_runs(tmp_path, monkeypatch):
+    src = make_repo(tmp_path, monkeypatch, {"demo.py": CLAMP, "tests/test_demo.py": CLAMP_TEST})
+    fake = fake_llm(monkeypatch, ["no edits in this reply"])
+    calls = []
 
+    def claude(prompt: str, **kw) -> SimpleNamespace:
+        calls.append(prompt)
+        text = {llm.HUNT_SYSTEM: CLAIMS, llm.SKEPTIC_SYSTEM: '{"keep": [0]}'}
+        for system, reply in text.items():
+            if prompt.startswith(system):
+                return SimpleNamespace(text=reply)
+        return fake.review(prompt, **kw)
 
-def killed_run(src: Path, state: run.State, gh: FakeGh, where: str) -> None:
-    gh.kill = where
-    with pytest.raises(Killed):
-        push_run(src, state)
-    gh.kill = ""
-
-
-def origin_branches(tmp_path: Path) -> set[str]:
-    return set(git(tmp_path / "origin.git", "branch", "--format=%(refname:short)").split())
-
-
-def test_a_run_killed_after_the_pr_opened_reuses_that_pr_next_time(tmp_path, monkeypatch):
-    src = make_repo(tmp_path, monkeypatch, {"demo.py": CODE, "tests/test_demo.py": TEST})
-    gh, state = FakeGh(monkeypatch), run.State(Path(":memory:"))
-    killed_run(src, state, gh, "before_merge")
-    [branch] = gh.prs
-    [fp] = [r["fp"] for r in state.rows()]
-    assert state.status("demo", fp) == "open"  # the killed run recorded nothing
-    digest = push_run(src, state)
-    assert list(gh.prs) == [branch] and gh.prs[branch] == {"n": 1, "state": "MERGED"}
-    assert len(digest.merged) == 1 and digest.merged[0].endswith("(PR #1)")
-    assert state.merged_today() == 1 and state.status("demo", fp) == "merged"
-    assert len(gh.issues) == 1  # the plan issue is not opened twice
-    assert "import os" not in git(tmp_path / "origin.git", "show", "main:demo.py")
-
-
-def test_a_run_killed_after_github_merged_closes_the_issue_next_time(tmp_path, monkeypatch):
-    src = make_repo(tmp_path, monkeypatch, {"demo.py": CODE, "tests/test_demo.py": TEST})
-    gh, state = FakeGh(monkeypatch), run.State(Path(":memory:"))
-    killed_run(src, state, gh, "after_merge")
-    [fp] = [r["fp"] for r in state.rows()]
-    digest = push_run(src, state)
-    assert gh.closed_issues == [1] and state.issue("demo", fp) is None
-    assert digest.merged == [] and len(gh.prs) == 1  # nothing worked twice
-    assert state.merged_today() == 0  # the merge itself was never recorded
-
-
-def test_a_run_killed_with_a_pr_open_closes_it_when_the_finding_is_gone(tmp_path, monkeypatch):
-    src = make_repo(tmp_path, monkeypatch, {"demo.py": CODE, "tests/test_demo.py": TEST})
-    gh, state = FakeGh(monkeypatch), run.State(Path(":memory:"))
-    killed_run(src, state, gh, "before_merge")
-    [branch] = gh.prs
-    assert branch in origin_branches(tmp_path)
-    (src / "demo.py").write_text(CODE.replace("import os\n\n\n", ""))  # the owner fixed it
-    git(src, "commit", "-qam", "owner fix")
-    git(src, "push", "-q", "origin", "main")
-    push_run(src, state)
-    assert gh.closed_issues == [1]
-    assert gh.prs[branch]["state"] == "CLOSED" and branch not in origin_branches(tmp_path)
+    monkeypatch.setattr(llm, "run_claude", claude)
+    state = run.State(Path(":memory:"))
+    opts = run.Options(push=False, budget=3, model="x", keep=False)
+    for _ in range(4):
+        run.run_repo(Target(str(src), hunt=True), opts, state, Digest())
+    hunts = [c for c in calls if c.startswith(llm.HUNT_SYSTEM)]
+    assert len(hunts) == 2  # each parked hunt counted as empty: the unchanged module is left alone

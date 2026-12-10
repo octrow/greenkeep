@@ -53,6 +53,8 @@ log = logging.getLogger("greenkeep")
 
 MAX_FINDINGS_PER_REPO = 10
 MAX_PARKED_IN_A_ROW = 2
+CLAIM_KINDS = ("bug", "plan")  # unverified claims: a park says the claim was wrong
+MAX_PARKED_CLAIMS = 2  # parked claims after which a run leaves the repo's other claims alone
 BOOST_ONLY_CLOSE = (
     "Only greenkeep's boost rules find this, and this repo's ruff config does not select "
     "them; greenkeep works it only during a boost. Closing until then."
@@ -441,8 +443,10 @@ def _work_repo(job: Job, hunting: bool = False) -> None:
     if not candidates:
         job.digest.clean += 1
         return
-    parked_in_a_row, worked = 0, False
+    parked_in_a_row, parked_claims, worked = 0, 0, False
     for f in candidates:
+        if f.kind in CLAIM_KINDS and parked_claims >= MAX_PARKED_CLAIMS:
+            continue  # no cool-down for it, but a hunt that always parks must not cost every run
         if not _within_budget(job, f):
             continue  # a later finding may still be budget-exempt (security)
         worked = True
@@ -453,10 +457,11 @@ def _work_repo(job: Job, hunting: bool = False) -> None:
             return
         if job.state.status(job.ws.name, f.fingerprint) != "parked":
             continue  # timed out: it waits for the next run, the repo is not to blame
-        if f.kind in ("bug", "plan"):
+        if f.kind in CLAIM_KINDS:
             # a park says the claim was wrong, not that the repo is broken: it neither counts
             # toward the cool-down nor resets the count, or hunted bugs and plan items, which
             # now go first, would keep the repo's tests waiting a week
+            parked_claims += 1
             continue
         parked_in_a_row += 1
         if parked_in_a_row >= MAX_PARKED_IN_A_ROW:
@@ -469,8 +474,17 @@ def _work_repo(job: Job, hunting: bool = False) -> None:
                 f"in a row, cool-down until {until}"
             )
             return
+    _note_parked_hunt(job, candidates)
     if not worked:
         job.digest.waiting.append(job.ws.name)
+
+
+def _note_parked_hunt(job: Job, candidates: list[Finding]) -> None:
+    """A hunt whose every bug ended parked found nothing fixable: it counts as an empty hunt
+    of its module, so an unchanged module is left alone after EMPTY_HUNTS of them."""
+    bugs = [f for f in candidates if f.kind == "bug"]
+    if bugs and all(job.state.status(job.ws.name, f.fingerprint) == "parked" for f in bugs):
+        hunt.record_empty_hunt(job, bugs[0].path)
 
 
 def _cooling(target: Target, state: State) -> bool:

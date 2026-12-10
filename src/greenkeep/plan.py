@@ -23,13 +23,18 @@ PLAN_FILES = ("PLAN.md", "docs/PLAN.md")
 # ponytail: only `- [ ]` checkbox lines are parsed; tables and numbered lists are not.
 # Add them when a tended repo keeps its open items there
 OPEN_ITEM = re.compile(r"^(?P<lead>\s*-\s+)\[ \]\s+(?P<text>.*)$")
-HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
-BUG_HEADING = ("bug", "баг")
+HEADING = re.compile(r"^#{1,6}\s+(.*)$")
+SETEXT_UNDERLINE = re.compile(r"^\s*(=+|-+)\s*$")
+LIST_LINE = re.compile(r"^\s*([-*+]|\d+[.)])\s")
+# a bugs heading starts with the word: "Debugging notes" and "Ideas (not bugs)" are not one
+BUGS_HEADING = re.compile(r"\W*(known\s+|open\s+)?(bugs?|баги?)\b", re.IGNORECASE)
+LEAD_BYTES = re.compile(rb"^(\s*-\s+)\[ \]")
 FENCE = re.compile(r"^\s*(```|~~~)")
 ISSUE_NUMBER = re.compile(r"#\d+")
 TOKEN = re.compile(r"`([^`]+)`")
 LINE_SUFFIX = re.compile(r":~?(\d+)(?:[-,]~?\d+)*$")
-# what the owner settles, not a bug a test can show
+# what the owner settles or marked as a risk or harmless: a design call has no deterministic
+# judge, and a test cannot show a bug nobody calls one
 OWNER_WORDS = (
     "владел",
     "вопрос",
@@ -38,6 +43,12 @@ OWNER_WORDS = (
     "question",
     "unconfirmed",
     "not confirmed",
+    "risk",
+    "риск",
+    "harmless",
+    "безвред",
+    "recheck",
+    "false positive",
 )
 HALF_DONE = "✅"
 
@@ -70,23 +81,34 @@ def _targets(text: str, tracked: frozenset[str]) -> list[tuple[str, int]]:
     return found
 
 
-def _open_items(lines: list[bytes]) -> Iterator[tuple[int, re.Match[str]]]:
-    """The open `- [ ]` items under a bugs heading, outside code fences, with their index.
-    A line is decoded only to be matched; a stray byte must not break the file."""
-    bugs_level, fence = 0, ""  # 0: not inside a bugs section
-    for i, raw in enumerate(lines):
-        line = raw.decode(errors="replace").rstrip("\r")
-        if f := FENCE.match(line):
+def _heading(lines: list[str], i: int) -> str | None:
+    """The text of the ATX or setext heading that line i is, else None."""
+    if h := HEADING.match(lines[i]):
+        return h[1]
+    nxt = lines[i + 1] if i + 1 < len(lines) else ""
+    if lines[i].strip() and not LIST_LINE.match(lines[i]) and SETEXT_UNDERLINE.match(nxt):
+        return lines[i]
+    return None
+
+
+def _open_items(raw: list[bytes]) -> Iterator[tuple[int, re.Match[str]]]:
+    """The open `- [ ]` items directly under a bugs heading, outside code fences and HTML
+    comments, with their index. Any other heading ends the section, so ideas and features
+    below a bugs heading never count. A line is decoded only to be matched."""
+    lines = [r.decode(errors="replace").rstrip("\r") for r in raw]
+    in_bugs, in_comment, fence = False, False, ""
+    for i, line in enumerate(lines):
+        if in_comment:
+            in_comment = "-->" not in line
+        elif f := FENCE.match(line):
             fence = "" if fence == f[1] else fence or f[1]
         elif fence:
             continue
-        elif h := HEADING.match(line):
-            level = len(h[1])
-            if bugs_level and level <= bugs_level:
-                bugs_level = 0
-            if not bugs_level and any(w in h[2].lower() for w in BUG_HEADING):
-                bugs_level = level
-        elif bugs_level and (m := OPEN_ITEM.match(line)):
+        elif line.lstrip().startswith("<!--"):
+            in_comment = "-->" not in line
+        elif (title := _heading(lines, i)) is not None:
+            in_bugs = bool(BUGS_HEADING.match(title))
+        elif in_bugs and (m := OPEN_ITEM.match(line)):
             yield i, m
 
 
@@ -130,9 +152,11 @@ def tick(root: Path, fingerprint: str, day: str) -> str | None:
         return None
     lines = (root / name).read_bytes().split(b"\n")
     for i, m in _open_items(lines):
-        if _fingerprint(m["text"]) == fingerprint:
-            cr = b"\r" if lines[i].endswith(b"\r") else b""
-            lines[i] = f"{m['lead']}[x] ✅ {day} {m['text']}".encode() + cr
+        lead = LEAD_BYTES.match(lines[i])
+        if lead and _fingerprint(m["text"]) == fingerprint:
+            # the rest of the line, stray bytes included, stays as it was
+            mark = f"[x] ✅ {day}".encode()
+            lines[i] = lines[i][: lead.end(1)] + mark + lines[i][lead.end() :]
             (root / name).write_bytes(b"\n".join(lines))
             return name
     return None

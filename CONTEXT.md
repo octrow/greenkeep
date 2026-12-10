@@ -37,7 +37,7 @@ One concrete problem reported by a deterministic tool (linter, type checker, sec
 _Avoid_: issue (reserved for GitHub Issues), bug, suggestion
 
 **Plan item**:
-An open `- [ ]` item under a bugs heading in a tended repo's own PLAN.md that names one tracked Python source file; a finding of kind `plan`. It is fixed like a hunted bug (a test that fails before the fix is the proof), and greenkeep ticks it itself in the fix commit.
+An open `- [ ]` item under a bugs heading in a tended repo's own PLAN.md that names one tracked Python source file (the heading must start with the bugs word; risks, harmless notes and owner questions are skipped); a finding of kind `plan`. It is fixed like a hunted bug (a test that fails before the fix is the proof), and greenkeep ticks it itself in the fix commit.
 _Avoid_: TODO, task
 
 **Plan issue**:
