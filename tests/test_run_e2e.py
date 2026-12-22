@@ -571,6 +571,9 @@ def test_issues_of_findings_no_longer_reported_are_closed(monkeypatch):
     ]
     boost_lint = [Finding("ruff", "C901", "a.py", 2, "m", "ruff:C901:a.py:2")]
     monkeypatch.setattr(run, "lint", lambda ws, *p: boost_lint if ws.extra_rules else [])
+    # no real gh: CI has no token
+    monkeypatch.setattr(github, "merged_pr", lambda ws, branch: None)
+    monkeypatch.setattr(github, "abandon", lambda ws, branch: True)
     closed = []
     reasons = {}
     monkeypatch.setattr(
