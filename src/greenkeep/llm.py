@@ -182,7 +182,7 @@ class Reply:
 AGENT_TIMEOUT = 1800  # it runs the suite itself, several times
 AGENT_MAX_TURNS = 150  # first guesses too: see MAX_TURNS
 AGENT_MAX_BUDGET_USD = 15.0
-AGENT_EFFORT = "medium"  # owner, 2026-11-05: Opus 5.5 medium
+AGENT_EFFORT = "medium"  # owner, 2026-11-05: Opus medium
 AGENT_TOOLS = "Read,Grep,Glob,Edit,Write,Bash"
 # Bash only for checking its own work; anything else is denied without asking (-p mode)
 AGENT_ALLOWED = (

@@ -15,9 +15,9 @@ from .workspace import TestRun, Workspace, ruff_json
 # Called directly by default: the account Claude Code is logged in to pays, so a bare id is
 # that model. Outside the config's `login_hours` it goes through OmniRoute as `claude/<id>`,
 # pinned to its `claude` connection (a bare `claude-sonnet-*` there went to a free combo).
-DEFAULT_MODEL = "claude-sonnet-5-5"
-DEFAULT_REVIEW_MODEL = "claude-opus-5-5"
-AGENT_MODEL = "claude-opus-5-5"  # escalation, at medium effort (owner, 2026-11-05)
+DEFAULT_MODEL = "claude-sonnet-5-6"
+DEFAULT_REVIEW_MODEL = "claude-opus-5-6"
+AGENT_MODEL = "claude-opus-5-6"  # escalation, at medium effort (owner, 2026-11-05)
 MAX_ESCALATIONS = 2  # agent runs per greenkeep run: up to 30 minutes each
 # what the agent's own pytest, ruff and `uv run` leave behind, ignored by the repo or not;
 # `git clean` never touches a tracked file, so a repo's own uv.lock stays

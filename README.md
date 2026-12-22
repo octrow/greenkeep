@@ -77,8 +77,8 @@ greenkeep --push                             # the scheduled run, over the repos
 |---|---|---|
 | `--push` | off | Open a plan issue and a fix PR, wait for the required checks, squash-merge |
 | `--budget N` | config, 3 | Merged fix PRs today, across all repos |
-| `--model NAME` | `claude-sonnet-5-5` | Claude Code model that writes the patches |
-| `--review-model NAME` | `claude-opus-5-5` | Claude Code model that reviews each patch inside the clone |
+| `--model NAME` | `claude-sonnet-5-6` | Claude Code model that writes the patches |
+| `--review-model NAME` | `claude-opus-5-6` | Claude Code model that reviews each patch inside the clone |
 | `--keep` | off | Keep the throwaway clones in `~/.cache/greenkeep` for inspection |
 
 A run makes at most one fix per repo, so run it on a schedule. State lives in `~/.local/share/greenkeep/state.db`. A dry run never writes it. Logs: [docs/configuration.md](docs/configuration.md#logs).

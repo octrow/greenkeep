@@ -78,8 +78,8 @@ greenkeep --push                             # the scheduled run, over the repos
 |---|---|---|
 | `--push` | выкл. | Открывает plan issue и PR, ждёт обязательных проверок, вливает squash-ом |
 | `--budget N` | из конфига, 3 | Сколько PR с исправлениями влить сегодня, по всем репозиториям |
-| `--model NAME` | `claude-sonnet-5-5` | Модель Claude Code, которая пишет патчи |
-| `--review-model NAME` | `claude-opus-5-5` | Модель Claude Code, которая проверяет каждый патч в клоне |
+| `--model NAME` | `claude-sonnet-5-6` | Модель Claude Code, которая пишет патчи |
+| `--review-model NAME` | `claude-opus-5-6` | Модель Claude Code, которая проверяет каждый патч в клоне |
 | `--keep` | выкл. | Оставляет одноразовые клоны в `~/.cache/greenkeep` для разбора |
 
 За один запуск делается не больше одного исправления на репозиторий, поэтому запускайте по расписанию. Состояние лежит в `~/.local/share/greenkeep/state.db`. Пробный запуск его не пишет. Лог: `~/.local/state/greenkeep/greenkeep.log`.
