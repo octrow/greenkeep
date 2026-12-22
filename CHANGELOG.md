@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fewer lost attempts on bug fixes: the patcher, the hunter and the escalation agent are told which lines no test runs, the patcher also where the module's tests live, and the reviewer no longer asks for files the gate forbids.
 - `--boost` takes an optional offset (`02:59+05:00`); without one it is the local time of the shell that runs it, and the command says so. A boost over 23 hours long prints a warning; a second `--boost` takes `boost_budget` from the config, not the earlier BOOST file; the file is written atomically and a non-UTF-8 one is ignored with a warning. `--budget` below 0 and flags that would do nothing with `--boost` or `--stop` are an argparse error.
 - A heal's mark is set only after its merge returned or failed, so a run killed while the merge waited tries again and reuses the open PR. A red baseline goes to "Needs you" only when the heal tried and failed or the suite hangs; no agent slot left or a crash stays a problem for the next run.
 - A run killed after GitHub merged a PR but before the state was written: the next run records that merge (watched by the revert check, counted in the budget). A branch pushed without a PR is deleted when its finding is gone.

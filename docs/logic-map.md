@@ -270,7 +270,7 @@ Decides: whether to look for bugs, and in which module.
 Branches:
 - a security, plan item, urgent-lint or other bug-priority candidate exists, or `hunt` off, or budget spent → no hunt;
 - else (also when only tests, upgrades, readiness or style candidates exist) pick the biggest module ≥ 50% covered, ≥ 5 statements, not hunted empty twice as it is now (mark `hunt:<repo>:<path>` = sha + count).
-Hunter (`--model`, 5 min) claims ≤ 3 bugs as JSON; Skeptic (`--review-model`) keeps what it cannot refute; each kept claim on a real line that could pass the coverage rule (on a `def` line, the line after it too: the body must have run) is a `bug` finding. The hunted bugs go in front of the missing-tests and style candidates, so under a boost, where style lint always exists, the hunt still runs. The order holds inside one repo: the budget is shared, so a style fix in an early repo can still take it before a plan item in a later one.
+Hunter (`--model`, 5 min) gets the module and the lines no test runs, claims ≤ 3 bugs as JSON; Skeptic (`--review-model`) keeps what it cannot refute; each kept claim on a real line that could pass the coverage rule (on a `def` line, the line after it too: the body must have run) is a `bug` finding. The hunted bugs go in front of the missing-tests and style candidates, so under a boost, where style lint always exists, the hunt still runs. The order holds inside one repo: the budget is shared, so a style fix in an early repo can still take it before a plan item in a later one.
 Fails: timeout, CLI error or unreadable JSON → warning, no findings, module not marked; Claude unavailable (`llm.unavailable`) → raised (step 24).
 Module: `hunt`, `llm`, `run`
 
@@ -297,7 +297,7 @@ Branches by kind:
 - ruff, safe-fixable, first attempt of this run → `ruff --fix --select <rule>` on the file (every occurrence of the rule), then the new fixable lint it caused; no LLM;
 - ruff otherwise → Claude (`FIX_SYSTEM`, file or ±40 lines around it) → SEARCH/REPLACE on tracked files (a bare file name that names one tracked file, or a path written as `# path`, counts as that file);
 - untested → Claude (`TEST_SYSTEM`, module, related tests, conftests, settings, line budget × 0.85, this run's previous file on retry) → one python block (a closing heredoc `EOF` line dropped) → test file, then the repo's safe fixes and unused-name fixes;
-- bug, plan → Claude (`BUG_SYSTEM`) → source edit + new or appended test;
+- bug, plan → Claude (`BUG_SYSTEM`, module, related tests, settings, the lines no test runs, the module's test file or where to create it) → source edit + new or appended test;
 - vuln/outdated → `uv lock --upgrade-package name==version`;
 - ready → template fix (readme-field, urls, ci-badge) or Claude (`READY_SYSTEM`).
 Boost and a hard change (untested, bug, plan, C901/PLR0912/PLR0915) → the planner (Opus, effort high) gets the patcher's rules and task and writes a ≤ 25-line plan first; the patcher gets it appended; the PR says `<model> + plan by <planner>`.
@@ -326,7 +326,7 @@ Proved: `lean/Spec/Gate` (6 theorems: changed lines covered, suppression markers
 
 Decides: the last word on an LLM change.
 Branches: deterministic change (ruff --fix, uv lock, template) → no review; else `--review-model`, effort high, 15 min, inside the clone with the change applied.
-A rejection names every problem to fix: its reason is all the next attempt sees.
+A rejection names every problem to fix: its reason is all the next attempt sees. The reviewer is told which files each kind may change and does not ask for others.
 Fails closed: anything but `{"approve": true}` → `GateFailure("reviewer rejected …")`.
 Module: `run`, `llm`
 

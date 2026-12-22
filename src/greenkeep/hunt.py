@@ -15,7 +15,7 @@ from claude_cli import ClaudeCliError
 from . import llm
 from .core import Job
 from .findings import UNTESTED_MIN_STATEMENTS, UNTESTED_PERCENT, Finding, _digest, is_vendored
-from .gate import is_test_path, line_is_covered
+from .gate import is_test_path, line_is_covered, uncovered_lines
 
 log = logging.getLogger("greenkeep")
 
@@ -106,7 +106,9 @@ def _surviving_claims(job: Job, path: str) -> list[llm.Claim] | None:
     """The Hunter's claims the Skeptic kept; None when either call failed or its reply was
     unreadable."""
     try:
-        claims = llm.hunt(path, job.opts.model, job.ws.root)
+        total = len((job.ws.root / path).read_text(errors="replace").splitlines())
+        uncovered = uncovered_lines(job.base.tests.cov, path, total)
+        claims = llm.hunt(path, job.opts.model, job.ws.root, uncovered)
         kept = llm.doubt(path, claims, job.opts.review_model, job.ws.root) if claims else claims
     except (ClaudeCliError, TimeoutError) as exc:
         if llm.unavailable(exc):

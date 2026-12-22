@@ -98,6 +98,14 @@ def line_is_covered(cov: dict, path: str, line: int) -> bool:
     return bool(guards) and guards <= executed
 
 
+def uncovered_lines(cov: dict, path: str, total: int) -> str:
+    """The lines of a `total`-line file the coverage rule rejects a change on: "12-15, 40"."""
+    bad = {n for n in range(1, total + 1) if not line_is_covered(cov, path, n)}
+    starts = sorted(n for n in bad if n - 1 not in bad)
+    ends = sorted(n for n in bad if n + 1 not in bad)
+    return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in zip(starts, ends, strict=True))
+
+
 def coverage_violations(diff: str, baseline_cov: dict) -> list[str]:
     """Changed source lines that the tests did not execute before the change."""
     files = baseline_cov.get("files", {})

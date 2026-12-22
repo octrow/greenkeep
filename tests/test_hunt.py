@@ -30,3 +30,17 @@ def test_a_claim_on_a_def_line_needs_the_body_run():
     )
     assert hunt._finding(job, "a.py", llm.Claim(1, "t", "w")) is None
     assert hunt._finding(job, "a.py", llm.Claim(5, "t", "w")) is not None
+
+
+def test_the_hunter_is_told_which_lines_no_test_runs(monkeypatch, tmp_path):
+    (tmp_path / "a.py").write_text("x = 1\ny = 2\n")
+    prompts = []
+
+    def fake(prompt, **kw):
+        prompts.append(prompt)
+        return SimpleNamespace(text='{"bugs": []}')
+
+    monkeypatch.setattr(llm, "run_claude", fake)
+    assert llm.hunt("a.py", "m", tmp_path, "2") == []
+    assert llm.hunt("a.py", "m", tmp_path) == []
+    assert "do not run these lines: 2." in prompts[0] and "do not run" not in prompts[1]

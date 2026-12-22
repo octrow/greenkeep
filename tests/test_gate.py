@@ -4,6 +4,7 @@ from greenkeep.gate import (
     is_test_path,
     line_is_covered,
     suppressions,
+    uncovered_lines,
 )
 
 DIFF = """\
@@ -78,3 +79,10 @@ def test_line_is_covered_uses_enclosing_and_next_statement():
 def test_suppressions_catch_noqa_and_friends():
     diff = "--- a/a.py\n+++ b/a.py\n@@ -1 +1,3 @@\n-y  # noqa\n+import os  # noqa: F401\n+x = 1\n+# ruff: noqa\n"
     assert suppressions(diff) == ["import os  # noqa: F401", "# ruff: noqa"]
+
+
+def test_uncovered_lines_are_the_ones_a_change_would_be_rejected_on():
+    cov = {"files": {"a.py": {"executed_lines": [1, 2, 6], "missing_lines": [4, 8]}}}
+    # 3 and 5 lie next to a missing statement: the gate rejects a change there too
+    assert uncovered_lines(cov, "a.py", 8) == "3-5, 7-8"
+    assert uncovered_lines(cov, "a.py", 2) == ""

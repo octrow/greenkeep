@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import re
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -355,10 +356,12 @@ Rules:
   passes once it is fixed. Put it where the repo keeps the module's tests: append it to
   that test file, next to related tests and reusing its fixtures; never change or remove
   existing lines, never touch conftest.py. Only if the module has no test file, create
-  one under the repo's tests folder.
+  one, at the path given below. Write a file's path exactly as the repo has it: tests may
+  live outside a tests/ folder.
 - Fix the bug in the stated file with the smallest change. Do not touch other code,
-  public names or formatting. Change only source lines the existing tests already run: the
-  gate rejects a fix on any other line, and the test you add does not count.
+  public names or formatting. Change only source lines the existing tests already run (the
+  ones they do not run are listed below): the gate rejects a fix on any other line, and the
+  test you add does not count.
 - Pure, fast, deterministic test: no network, no real external services, no sleeping.
 - You may read the repository with the read-only tools first.
 - Reply ONLY with SEARCH/REPLACE blocks in this exact format:
@@ -375,12 +378,20 @@ replacement lines
 
 
 def bug_prompt(
-    f: Finding, source: str, context: dict[str, str], feedback: str, test_root: str = ""
+    f: Finding,
+    source: str,
+    context: dict[str, str],
+    feedback: str,
+    test_root: str = "",
+    facts: Sequence[str] = (),
 ) -> str:
+    """`facts`: what the gate knows and the source does not show (uncovered lines, where the
+    module's tests go), one sentence each."""
     where = f", line {f.line}" if f.line else ""  # a plan item may name no line
     parts = [
         f"Bug in {f.path} (import as `{module_name(f.path, test_root)}`){where}:",
         f.message,
+        *facts,
         "",
         f"Current contents of {f.path}:",
         "```python",
@@ -431,9 +442,16 @@ def _hunt_json(system: str, path: str, extra: str, model: str, root: Path) -> ob
     return extract_json_or_none(_claude(prompt, model, "medium", root, HUNT_TIMEOUT).text)
 
 
-def hunt(path: str, model: str, root: Path) -> list[Claim] | None:
-    """The Hunter: suspected bugs in one module; None for a reply it cannot read."""
-    data = _hunt_json(HUNT_SYSTEM, path, "", model, root)
+def hunt(path: str, model: str, root: Path, uncovered: str = "") -> list[Claim] | None:
+    """The Hunter: suspected bugs in one module; None for a reply it cannot read.
+    `uncovered`: the lines a fix may not change (`gate.uncovered_lines`)."""
+    extra = (
+        f"The existing tests do not run these lines: {uncovered}. A fix may not change them: "
+        "do not report a bug that can only be fixed there."
+        if uncovered
+        else ""
+    )
+    data = _hunt_json(HUNT_SYSTEM, path, extra, model, root)
     bugs = data.get("bugs") if isinstance(data, dict) else None
     if not isinstance(bugs, list):
         return None
@@ -487,7 +505,11 @@ REVIEW_SYSTEM = """You review one automated change to a Python repository before
 without a human. The change already passed: full test suite green, no new lint findings,
 no tool suppressions.
 Approve only if ALL hold:
-- It addresses the stated finding and nothing else (no drive-by edits).
+- It addresses the stated finding and nothing else (no drive-by edits). The gate lets a
+  change touch only: a lint fix, the stated file; new tests, test files; a bug or plan fix,
+  the stated file plus added test lines; a readiness fix, README.md or pyproject.toml.
+  Only a repair of a red suite may touch others. Never ask for an edit in any other file (docs, a changelog, PLAN.md) and do not reject
+  because one is missing: the next attempt could not make it.
 - A lint fix keeps runtime behaviour identical and is the idiomatic fix for that rule, not
   a workaround that only satisfies the linter (a logger added just to log a swallowed
   exception, a string reflowed so it reads worse).

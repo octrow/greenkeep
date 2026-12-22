@@ -333,3 +333,46 @@ def test_the_planner_sees_the_rules_the_patcher_works_under(monkeypatch, tmp_pat
     job = SimpleNamespace(opts=opts, ws=SimpleNamespace(root=tmp_path))
     kinds.patch(job, "RULES", "TASK", hard=True)
     assert "RULES" in seen["task"] and "TASK" in seen["task"]
+
+
+def bug_job(root: Path, files: dict[str, str]) -> SimpleNamespace:
+    for name, text in {"src/pkg/a.py": "x = 1\ny = 2\n", **files}.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    cov = {"files": {"src/pkg/a.py": {"executed_lines": [1], "missing_lines": [2]}}}
+    ws = SimpleNamespace(root=root, tests="", tracked=lambda: frozenset(files))
+    return SimpleNamespace(ws=ws, base=SimpleNamespace(tests=SimpleNamespace(cov=cov)))
+
+
+BUG = Finding("bug", "hunt", "src/pkg/a.py", 1, "m", "bug:a")
+
+
+@pytest.mark.parametrize(
+    ("files", "home"),
+    [
+        ({"test_a.py": "from pkg import a"}, "The module's test file: test_a.py."),
+        ({"test_all.py": "from pkg import a"}, ""),  # shown to the patcher under its own path
+        ({"test_b.py": "import other"}, "No test file of this module was found: create test_a.py"),
+        (
+            {"tests/conftest.py": ""},
+            "No test file of this module was found: create tests/test_a.py",
+        ),
+    ],
+)
+def test_the_patcher_is_told_where_the_modules_tests_go(tmp_path, files, home):
+    # cc-bench keeps its tests at the root: "the tests folder" made it edit tests/test_report.py
+    job = bug_job(tmp_path, files)
+    told = kinds._test_home(job.ws, BUG, related_context(job.ws, BUG))
+    assert told.startswith(home) and bool(told) == bool(home)
+
+
+def test_a_bug_fix_is_told_which_lines_no_test_runs(monkeypatch, tmp_path):
+    seen = {}
+    monkeypatch.setattr(
+        kinds, "patch", lambda job, system, prompt, hard: seen.update(prompt=prompt) or 1 / 0
+    )
+    job = bug_job(tmp_path, {"test_a.py": "from pkg import a"})
+    with pytest.raises(ZeroDivisionError):
+        kind_of(BUG).produce(job, BUG, "")
+    assert "do not run: 2." in seen["prompt"] and "test file: test_a.py" in seen["prompt"]
+    assert "do not run: 2." in kind_of(BUG).agent_note(job, BUG)

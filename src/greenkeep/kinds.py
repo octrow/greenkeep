@@ -22,7 +22,7 @@ from . import deps, llm, plan, ready
 from .core import Change, GateFailure, Job, lint
 from .edits import EditError, apply_edits, parse_edits, python_block
 from .findings import Finding, added_lint, rank
-from .gate import coverage_violations, is_test_path, line_is_covered
+from .gate import coverage_violations, is_test_path, line_is_covered, uncovered_lines
 from .github import web_url
 from .workspace import (
     PYTEST_FAILED,
@@ -416,9 +416,14 @@ class Bug(Kind):
     def priority(self, f: Finding) -> int:
         return BUGS
 
+    def agent_note(self, job: Job, f: Finding) -> str:
+        return f"{self.gate_note} {_uncovered_note(job, f)}".rstrip()
+
     def produce(self, job: Job, f: Finding, feedback: str) -> Change:
         source = (job.ws.root / f.path).read_text()
-        prompt = llm.bug_prompt(f, source, related_context(job.ws, f), feedback, job.ws.tests)
+        context = related_context(job.ws, f)
+        facts = [t for t in (_uncovered_note(job, f), _test_home(job.ws, f, context)) if t]
+        prompt = llm.bug_prompt(f, source, context, feedback, job.ws.tests, facts)
         reply = patch(job, llm.BUG_SYSTEM, prompt, hard=True)
         tracked = job.ws.tracked()
         edited = apply_edits(job.ws.root, parse_edits(reply.text), tracked, new_tests=True)
@@ -441,6 +446,25 @@ class Bug(Kind):
                     f"{code}; a collection error or a timeout is not a "
                     "failure): it does not show the bug"
                 )
+
+
+def _uncovered_note(job: Job, f: Finding) -> str:
+    total = len((job.ws.root / f.path).read_text(errors="replace").splitlines())
+    lines = uncovered_lines(job.base.tests.cov, f.path, total)
+    return f"Lines of {f.path} the existing tests do not run: {lines}." if lines else ""
+
+
+def _test_home(ws: Workspace, f: Finding, context: dict[str, str]) -> str:
+    """The module's test file, or where to create it; empty when only other test files that
+    import the module are known (the prompt shows those with their paths)."""
+    name = f"test_{llm.module_name(f.path, ws.tests).split('.')[-1]}.py"
+    named = [p for p in ws.tracked() if is_test_path(p) and Path(p).name == name]
+    if len(named) == 1:
+        return f"The module's test file: {named[0]}."
+    if any(is_test_path(p) and Path(p).name != "conftest.py" for p in context):
+        return ""
+    new = characterization_path(f, ws.root, ws.tests)
+    return f"No test file of this module was found: create {new}, with an empty SEARCH."
 
 
 def _added_tests(job: Job, f: Finding, paths: list[str]) -> list[str]:
