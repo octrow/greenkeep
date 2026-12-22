@@ -175,3 +175,11 @@ def test_a_call_stopped_by_its_cap_still_records_what_it_spent(monkeypatch, tmp_
         llm.ask("sys", "prompt", "m", tmp_path)
     assert (calls[1]["ok"], calls[1]["turns"]) == (False, None)
     assert not llm.unavailable(ClaudeCliError("claude stopped: Reached maximum budget ($3)"))
+
+
+def test_a_long_file_is_shown_to_the_patcher_as_an_excerpt_not_as_the_whole():
+    f = Finding("ruff", "E501", "a.py", 200, "m", "ruff:a")
+    whole = llm.fix_prompt(f, "x = 1\n" * llm.WHOLE_FILE_LINES, "")
+    cut = llm.fix_prompt(f, "x = 1\n" * 400, "")
+    assert "Current contents of a.py:" in whole
+    assert "Lines 160-240 of a.py (400 lines;" in cut and "Current contents" not in cut

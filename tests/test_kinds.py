@@ -304,3 +304,32 @@ def test_plan_item_without_a_line_needs_some_coverage_in_the_file():
 
     assert kind.attemptable(job(40.0), plan_finding(0))
     assert not kind.attemptable(job(0.0), plan_finding(0))
+
+
+def test_a_test_file_cut_for_the_prompt_says_so(tmp_path):
+    # a bug fix appends after the file's last lines: the last line shown must not pass for it
+    shown = "from pkg import a\n" + "x = 1\n" * kinds.CONTEXT_LINES
+    (tmp_path / "test_a.py").write_text(shown)
+    ws = SimpleNamespace(root=tmp_path, tests="", tracked=lambda: {"test_a.py"})
+    text = related_context(ws, untested("src/pkg/a.py"))["test_a.py"]
+    last = text.splitlines()[-1]
+    assert f"cut at line {kinds.CONTEXT_LINES} of {kinds.CONTEXT_LINES + 1}" in last
+
+
+def test_the_agent_is_told_the_line_budget_the_gate_holds_a_test_file_to(tmp_path):
+    (tmp_path / "a.py").write_text("x = 1\n" * 200)
+    job = SimpleNamespace(ws=SimpleNamespace(root=tmp_path))
+    note = kind_of(untested("a.py")).agent_note(job, untested("a.py"))
+    assert f"{line_budget('x = 1\n' * 200)} lines" in note
+    lint = finding("ruff", "E501")
+    assert kind_of(lint).agent_note(job, lint) == kind_of(lint).gate_note
+
+
+def test_the_planner_sees_the_rules_the_patcher_works_under(monkeypatch, tmp_path):
+    seen = {}
+    monkeypatch.setattr(kinds.llm, "plan", lambda task, *_: seen.update(task=task) or "steps")
+    monkeypatch.setattr(kinds.llm, "ask", lambda *_: kinds.llm.Reply("", "m", "sha"))
+    opts = SimpleNamespace(planner="opus", model="sonnet")
+    job = SimpleNamespace(opts=opts, ws=SimpleNamespace(root=tmp_path))
+    kinds.patch(job, "RULES", "TASK", hard=True)
+    assert "RULES" in seen["task"] and "TASK" in seen["task"]

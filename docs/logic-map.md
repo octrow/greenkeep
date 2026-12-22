@@ -300,7 +300,7 @@ Branches by kind:
 - bug, plan → Claude (`BUG_SYSTEM`) → source edit + new or appended test;
 - vuln/outdated → `uv lock --upgrade-package name==version`;
 - ready → template fix (readme-field, urls, ci-badge) or Claude (`READY_SYSTEM`).
-Boost and a hard change (untested, bug, plan, C901/PLR0912/PLR0915) → the planner (Opus, effort high) writes a ≤ 25-line plan first; the patcher gets it appended; the PR says `<model> + plan by <planner>`.
+Boost and a hard change (untested, bug, plan, C901/PLR0912/PLR0915) → the planner (Opus, effort high) gets the patcher's rules and task and writes a ≤ 25-line plan first; the patcher gets it appended; the PR says `<model> + plan by <planner>`.
 Retry inside a run: the last failure, redacted (`.env` values), first line plus its last 1500 chars, is appended to the prompt. A new run starts without it.
 Fails: no blocks, SEARCH not unique, path not tracked → `EditError` (an attempt).
 Module: `kinds`, `llm`, `edits`, `deps`, `ready`, `workspace`
@@ -326,6 +326,7 @@ Proved: `lean/Spec/Gate` (6 theorems: changed lines covered, suppression markers
 
 Decides: the last word on an LLM change.
 Branches: deterministic change (ruff --fix, uv lock, template) → no review; else `--review-model`, effort high, 15 min, inside the clone with the change applied.
+A rejection names every problem to fix: its reason is all the next attempt sees.
 Fails closed: anything but `{"approve": true}` → `GateFailure("reviewer rejected …")`.
 Module: `run`, `llm`
 
@@ -352,7 +353,7 @@ Branches:
 - Claude unavailable (`llm.unavailable`: `UsageLimitError`, `NotLoggedInError`, or a Claude error with an API 5xx, overload or connection failure) → not counted, raised (step 24);
 - any other Claude error (timeout, a call out of turns or budget, API 4xx such as "prompt is too long", unreadable reply) → counted like a bad change;
 - counted: attempts + 1, next attempt at once; dependency kinds park at once (`retries = False`); others park at 3;
-- parked, kind escalates (all but dependency kinds) and fewer than 2 escalations this run (`MAX_ESCALATIONS`, counted in `Digest.escalated`, which the digest text does not show) → the agent: `AGENT_MODEL` (Opus 5.6) at medium effort, 30 min, 150 turns, $15 (`AGENT_MAX_TURNS`, `AGENT_MAX_BUDGET_USD`), Claude Code with `Read,Grep,Glob,Edit,Write` and Bash only for `uv run pytest`, `uv run ruff`, `git diff`, `git status`, in the reset clone; its prompt has the finding, the kind's gate note and every failure of this run. Then its caches and an untracked `uv.lock` are cleaned; no change → failure "the agent changed nothing: <its last line>"; otherwise the same gate (step 19), review (step 20) and land (step 21). Merged → done. Failed (not unavailable) → its reason joins the list;
+- parked, kind escalates (all but dependency kinds) and fewer than 2 escalations this run (`MAX_ESCALATIONS`, counted in `Digest.escalated`, which the digest text does not show) → the agent: `AGENT_MODEL` (Opus 5.6) at medium effort, 30 min, 150 turns, $15 (`AGENT_MAX_TURNS`, `AGENT_MAX_BUDGET_USD`), Claude Code with `Read,Grep,Glob,Edit,Write` and Bash only for `uv run pytest`, `uv run ruff`, `git diff`, `git status`, in the reset clone; its prompt has the finding, the kind's gate note (`Kind.agent_note`: for `untested` with the line budget as a number) and every failure of this run. Then its caches and an untracked `uv.lock` are cleaned; no change → failure "the agent changed nothing: <its last line>"; otherwise the same gate (step 19), review (step 20) and land (step 21). Merged → done. Failed (not unavailable) → its reason joins the list;
 - parked, kind escalates, but both agent slots of this run are spent → the clone is reset, the finding goes back to `open` with its attempts kept: the next run gives it one patcher attempt, and the agent if that fails (it is not given up before the agent tried);
 - parked and not merged by the agent → digest "Gave up", the clone is reset to the base branch (a refused merge left it on the fix commit), the PR of that branch closed and the branch deleted (push, #23, #25), the base HEAD kept as `parked_head`, issue labelled `greenkeep-gave-up` and closed with this run's one-line reasons (the agent's last), issue cleared in state;
 - timeout, or a call stopped by its own cap (every other role: 40 turns, $3 by the CLI's list-price count, `MAX_TURNS`, `MAX_BUDGET_USD`) → counted, then stop this finding for the run (to the agent if that was the last attempt), try the next candidate;

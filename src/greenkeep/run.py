@@ -336,7 +336,7 @@ def _escalate(job: Job, f: Finding, issue: int | None, reasons: list[str]) -> bo
     bump("escalations")
     try:
         job.ws.reset()
-        prompt = llm.agent_prompt(f, kind_of(f).gate_note, reasons)
+        prompt = llm.agent_prompt(f, kind_of(f).agent_note(job, f), reasons)
         reply = llm.agent(prompt, AGENT_MODEL, job.ws.root)
         job.ws.git("clean", "-fdxq", "--", *CACHES)
         if not job.ws.changed():

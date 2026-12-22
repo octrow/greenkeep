@@ -192,9 +192,9 @@ AGENT_ALLOWED = (
 AGENT_SYSTEM = """You fix one problem in a Python repository: a finding a cheaper model failed
 on, a test suite that is red, or code a dependency upgrade broke. What went wrong so far is
 below. You work in a throwaway clone: edit the files directly, and check
-your work with `uv run pytest`, `uv run ruff check` and `git diff`. No person will review
-or ever revisit this change: an automated gate and one reviewer model decide whether it is
-merged, so a change you are not sure of is worse than none.
+your work with `uv run pytest`, `uv run ruff check` and `git diff`. An automated gate and
+one reviewer model judge this change, and usually no person looks at it again, so a change
+you are not sure of is worse than none.
 
 Rules:
 - Change only what the problem needs: no drive-by edits, no new dependency, no new config.
@@ -215,7 +215,7 @@ def agent_prompt(f: Finding, gate_note: str, reasons: list[str]) -> str:
     where = f"{f.path}:{f.line}" if f.line else f.path
     return (
         f"Finding: {f.title}\nKind: {f.kind}, rule {f.rule}, at {where}\n"
-        f"Detail: {f.message}\n\nThe gate merges the change only if: {gate_note}\n\n"
+        f"Detail: {f.message}\n\nThe gate accepts the change only if: {gate_note}\n\n"
         f"What went wrong before:\n{failed}"
     )
 
@@ -265,12 +265,14 @@ def plan(task: str, model: str, root: Path) -> str:
     ).text
 
 
-def _excerpt(source: str, line: int) -> str:
+def _excerpt(path: str, source: str, line: int) -> tuple[str, str]:
+    """What is shown of the file, and a heading that says so when it is not all of it."""
     lines = source.splitlines()
     if len(lines) <= WHOLE_FILE_LINES:
-        return source
+        return f"Current contents of {path}:", source
     lo, hi = max(line - EXCERPT_RADIUS, 1), min(line + EXCERPT_RADIUS, len(lines))
-    return "\n".join(lines[lo - 1 : hi])
+    heading = f"Lines {lo}-{hi} of {path} ({len(lines)} lines; read the file for the rest):"
+    return heading, "\n".join(lines[lo - 1 : hi])
 
 
 def _with_feedback(parts: list[str], feedback: str) -> str:
@@ -284,14 +286,15 @@ def _with_feedback(parts: list[str], feedback: str) -> str:
 def fix_prompt(f: Finding, source: str, feedback: str) -> str:
     lines = source.splitlines()
     line_text = lines[f.line - 1] if 0 < f.line <= len(lines) else ""
+    heading, shown = _excerpt(f.path, source, f.line)
     parts = [
         f"Finding: {f.rule} {f.message}",
         f"File: {f.path}, line {f.line}:",
         f"    {line_text.strip()}",
         "",
-        f"Current contents of {f.path}:",
+        heading,
         "```python",
-        _excerpt(source, f.line),
+        shown,
         "```",
     ]
     return _with_feedback(parts, feedback)
@@ -354,7 +357,8 @@ Rules:
   existing lines, never touch conftest.py. Only if the module has no test file, create
   one under the repo's tests folder.
 - Fix the bug in the stated file with the smallest change. Do not touch other code,
-  public names or formatting.
+  public names or formatting. Change only source lines the existing tests already run: the
+  gate rejects a fix on any other line, and the test you add does not count.
 - Pure, fast, deterministic test: no network, no real external services, no sleeping.
 - You may read the repository with the read-only tools first.
 - Reply ONLY with SEARCH/REPLACE blocks in this exact format:
@@ -480,8 +484,8 @@ def ready_prompt(f: Finding, text: str, feedback: str) -> str:
 
 
 REVIEW_SYSTEM = """You review one automated change to a Python repository before it is merged
-without a human. The change already passed: full test suite green, changed lines were
-covered by tests before the change, no new lint findings, no tool suppressions.
+without a human. The change already passed: full test suite green, no new lint findings,
+no tool suppressions.
 Approve only if ALL hold:
 - It addresses the stated finding and nothing else (no drive-by edits).
 - A lint fix keeps runtime behaviour identical and is the idiomatic fix for that rule, not
@@ -501,7 +505,9 @@ Approve only if ALL hold:
 - The repo would look better to a senior reviewer with this change than without it.
 You are inside the repository with the change applied: read the files you need (the
 changed ones, the code they touch, neighbouring tests). Change nothing. Never open .env.
-Reply ONLY with JSON: {"approve": true|false, "reason": "<one sentence>"}
+Reply ONLY with JSON: {"approve": true|false, "reason": "<text, on one line>"}
+The reason is one sentence for an approval; for a rejection it names every problem that must
+be fixed, with its file and line: the next attempt sees nothing else of your review.
 """
 
 

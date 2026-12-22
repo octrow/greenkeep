@@ -87,7 +87,7 @@ def patch(job: Job, system: str, prompt: str, hard: bool) -> llm.Reply:
     """The patcher's reply; during a boost a hard change gets the planner's plan first."""
     if not (hard and job.opts.planner):
         return llm.ask(system, prompt, job.opts.model, job.ws.root)
-    steps = llm.plan(prompt, job.opts.planner, job.ws.root)
+    steps = llm.plan(f"{system}\n{prompt}", job.opts.planner, job.ws.root)
     log.debug("  plan by %s:\n%s", job.opts.planner, steps)
     reply = llm.ask(
         system,
@@ -110,6 +110,10 @@ class Kind(ABC):
     @abstractmethod
     def priority(self, f: Finding) -> int:
         """Work order across kinds, lowest first."""
+
+    def agent_note(self, job: Job, f: Finding) -> str:
+        """The gate as the escalation agent is told it."""
+        return self.gate_note
 
     def commit_type(self, f: Finding) -> str:
         return "chore"
@@ -215,7 +219,11 @@ def line_budget(source: str) -> int:
 
 
 def _head(text: str) -> str:
-    return "\n".join(text.splitlines()[:CONTEXT_LINES])
+    lines = text.splitlines()
+    if len(lines) <= CONTEXT_LINES:
+        return text
+    cut = f"# ... cut at line {CONTEXT_LINES} of {len(lines)}: read the file for the rest"
+    return "\n".join([*lines[:CONTEXT_LINES], cut])
 
 
 def related_context(ws: Workspace, f: Finding) -> dict[str, str]:
@@ -284,6 +292,13 @@ class Untested(Kind):
         "only test files added, within the line budget; full test suite green; "
         "module coverage grew; no new lint findings."
     )
+
+    def agent_note(self, job: Job, f: Finding) -> str:
+        budget = line_budget((job.ws.root / f.path).read_text())
+        return (
+            f"{self.gate_note} The budget is {budget} lines per changed test file, and the "
+            "whole file counts, not only the lines you add."
+        )
 
     def commit_type(self, f: Finding) -> str:
         return "test"
