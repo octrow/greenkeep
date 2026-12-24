@@ -4,7 +4,7 @@ import pytest
 
 from greenkeep import reverts
 from greenkeep.state import State
-from greenkeep.workspace import Workspace
+from greenkeep.workspace import Workspace, WorkspaceError
 
 
 def test_reverted_matches_full_and_abbreviated_shas():
@@ -72,6 +72,54 @@ def test_a_merge_that_turned_main_red_is_reverted_by_greenkeep(tmp_path, ci):
     assert "#7" in title
     assert f"This reverts commit {sha}" in body
     assert st.status("demo", "fp") == "reverted"
+
+
+def test_an_owners_merge_commit_that_turned_main_red_is_reverted_too(tmp_path, ci):
+    red, published = ci
+    ws, st, _ = repo_with_merge(tmp_path)
+    git(ws.root, "checkout", "-q", "-b", "fix")
+    (ws.root / "b.py").write_text("y = 1\n")
+    git(ws.root, "add", ".")
+    git(ws.root, "commit", "-qm", "fix: plan item")
+    git(ws.root, "checkout", "-q", "main")
+    git(ws.root, "merge", "-q", "--no-ff", "-m", "Merge pull request #9", "fix")
+    sha = git(ws.root, "rev-parse", "HEAD")
+    st.set("demo", "plan:1", status="merged", pr=9, sha=sha)
+    red.add(sha)
+    [line] = reverts.check(ws, st, push=True)
+    assert "after greenkeep merge #9; reverted in #8" in line
+    branch, _, body = published[0]
+    assert f"This reverts commit {sha}" in body
+    assert git(ws.root, "ls-tree", "--name-only", branch) == "a.py"
+    assert reverts.reverted(body, {sha}) == {sha}
+
+
+@pytest.mark.parametrize("how", ["other message", "force-push"])
+def test_a_red_merge_the_owner_already_undid_does_not_block_the_repo(tmp_path, ci, how):
+    red, published = ci
+    ws, st, sha = repo_with_merge(tmp_path)
+    red.add(sha)
+    if how == "force-push":
+        git(ws.root, "reset", "-q", "--hard", f"{sha}^")
+        git(ws.root, "reflog", "expire", "--expire=now", "--all")
+        git(ws.root, "gc", "-q", "--prune=now")  # a fresh clone does not have the commit
+    else:
+        (ws.root / "a.py").write_text("x = 1\n")
+        git(ws.root, "commit", "-qam", "back to one")
+    [line] = reverts.check(ws, st, push=True)
+    assert line == "demo: greenkeep merge #7 turned CI on main red and is already undone"
+    assert st.status("demo", "fp") == "reverted" and not published
+
+
+def test_a_revert_that_conflicts_still_fails_the_run(tmp_path, ci):
+    red, published = ci
+    ws, st, sha = repo_with_merge(tmp_path)
+    red.add(sha)
+    (ws.root / "a.py").write_text("x = 3\n")
+    git(ws.root, "commit", "-qam", "more work on the line")
+    with pytest.raises(WorkspaceError):
+        reverts.check(ws, st, push=True)
+    assert st.status("demo", "fp") == "merged" and not published
 
 
 def test_main_already_red_before_the_merge_is_not_greenkeeps_to_revert(tmp_path, ci):

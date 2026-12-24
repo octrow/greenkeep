@@ -331,19 +331,22 @@ def _report(digest: Digest, opts: Options, state: State) -> None:
     # Claude out (limit, dead login) and nothing done: the next hourly runs would only
     # repeat it, for days if the login is what died. Once a day
     # a readiness note told for the first time or a revert is said only once: dropping it would lose it
-    if digest.limited and not digest.merged and not digest.parked and not digest.new_notes:
-        today = date.today().isoformat()
-        if state.mark(UNAVAILABLE_TOLD) == today:
-            return
+    today = date.today().isoformat()
+    idle = digest.limited and not digest.merged and not digest.parked and not digest.new_notes
+    if idle and state.mark(UNAVAILABLE_TOLD) == today:
+        return
+    if not send(text):
+        return  # nothing is marked told: the next run says it again (a revert line is lost)
+    digest.mark_told(state)
+    if idle:
         state.set_mark(UNAVAILABLE_TOLD, today)
-    send(text)
 
 
 def _config_broken(exc: ConfigError, push: bool, state: State, started: date) -> int:
     """Every hourly run would fail the same way: say it once a day."""
     log.error("config: %s", exc)
-    if push and state.mark("config-error") != started.isoformat():
-        send(f"greenkeep: no run, the config is broken: {exc}")
+    untold = push and state.mark("config-error") != started.isoformat()
+    if untold and send(f"greenkeep: no run, the config is broken: {exc}"):
         state.set_mark("config-error", started.isoformat())
     return 1
 

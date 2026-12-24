@@ -1,3 +1,6 @@
+import pytest
+
+from greenkeep import digest
 from greenkeep.digest import Digest
 
 
@@ -41,3 +44,17 @@ def test_needs_you_comes_right_after_the_header_and_counts_in_it():
 
 def test_the_header_has_no_need_you_count_when_nothing_needs_the_owner():
     assert "need you" not in Digest(problems=["x"]).text(budget_left=1)
+
+
+@pytest.mark.parametrize(
+    ("token", "telegram_ok", "delivered"),
+    [("t", True, True), ("t", False, False), ("", False, True)],
+)
+def test_send_says_whether_the_owner_got_it(monkeypatch, token, telegram_ok, delivered):
+    # a failed Telegram falls back to a desktop note with the header only: not delivered.
+    # With no Telegram set up, the desktop and the log are the channel
+    monkeypatch.setenv(digest.TOKEN_ENV, token)
+    monkeypatch.setenv(digest.CHAT_ENV, "1")
+    monkeypatch.setattr(digest, "bot_send", lambda *_: telegram_ok)
+    monkeypatch.setattr(digest, "notify", lambda *_: None)
+    assert digest.send("greenkeep: x") is delivered

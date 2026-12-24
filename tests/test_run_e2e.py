@@ -538,6 +538,7 @@ def test_owner_hears_about_a_missing_license_once(tmp_path):
     digests = [Digest(), Digest()]
     for digest in digests:
         run._tell_owner(ws, state, digest)
+        digest.mark_told(state)
     assert digests[0].owner == ["demo: has no LICENSE: pick one", "demo: has no README.md"]
     assert digests[1].owner == []
 
@@ -1316,6 +1317,9 @@ def test_a_plan_pr_is_opened_not_merged_and_told_once(tmp_path, monkeypatch):
     assert state.merged_today() == 0 and first.merged == []
     assert any(o.startswith("demo: PR #1 waits for your merge: ") for o in first.owner)
     assert first.new_notes
+    unsent = push_run(src, state)  # the first digest never went out: told again
+    assert any("PR #1 waits for your merge" in o for o in unsent.owner)
+    unsent.mark_told(state)
     second = push_run(src, state)  # not taken again, not told again
     assert len(gh.prs) == 1 and state.status("demo", fp) == "proposed"
     assert not any("waits for your merge" in o for o in second.owner)
@@ -1331,6 +1335,26 @@ def test_an_owner_merged_plan_pr_is_recorded_as_merged(tmp_path, monkeypatch):
     git(src, "push", "-q", "origin", "main")
     push_run(src, state)
     assert state.status("demo", fp) == "merged" and state.merges("demo")[0][1] == 1
+
+
+def test_a_plan_pr_merged_and_reverted_between_runs_frees_the_other_items(tmp_path, monkeypatch):
+    src, gh, state = plan_push(tmp_path, monkeypatch)
+    push_run(src, state)
+    [fp] = [r["fp"] for r in state.rows()]
+    branch = run._branch_of(fp)
+    git(src, "fetch", "-q")
+    git(src, "merge", "-q", "--squash", f"origin/{branch}")
+    git(src, "commit", "-qm", "plan (#1)")
+    sha = git(src, "rev-parse", "HEAD").strip()
+    git(src, "revert", "--no-edit", sha)  # the item is open again
+    git(src, "push", "-q", "origin", "main")
+    gh.prs[branch]["state"] = "MERGED"
+    monkeypatch.setattr(github, "merge_sha", lambda ws, pr: sha)
+    push_run(src, state)
+    assert state.merges("demo") == [(fp, 1, sha)] and state.proposed("demo") == []
+    digest = push_run(src, state)
+    assert state.status("demo", fp) == "reverted"
+    assert any("merge #1 was reverted" in p for p in digest.problems)
 
 
 def test_a_plan_pr_the_owner_closed_parks_the_finding(tmp_path, monkeypatch):
@@ -1358,11 +1382,11 @@ def test_a_failed_gh_call_leaves_a_proposed_finding_alone(tmp_path, monkeypatch)
 
     job, _ = settle_job(tmp_path, monkeypatch, down, lambda ws, pr: "x")
     job.state.set("demo", "plan:1", status="proposed", pr=3)
-    monkeypatch.setattr(github, "pr_closed", down)
+    monkeypatch.setattr(github, "pr_state", down)
     job.base = run.Baseline(
         workspace.TestRun(True, {}, ""), frozenset(), [SimpleNamespace(fingerprint="plan:1")]
     )
-    run.park_closed_proposals(job)
+    run.settle_proposals(job)
     assert job.state.status("demo", "plan:1") == "proposed"
 
 

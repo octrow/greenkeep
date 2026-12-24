@@ -5,8 +5,11 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass, field
+from datetime import date
 
 from tg_toolkit.push import bot_send, notify
+
+from .state import State
 
 log = logging.getLogger("greenkeep")
 
@@ -22,6 +25,7 @@ class Digest:
     problems: list[str] = field(default_factory=list)
     owner: list[str] = field(default_factory=list)  # what only the owner can settle
     new_notes: bool = False  # something here is said only once: a readiness note told for the first time, or a revert
+    told: list[str] = field(default_factory=list)  # marks of the `owner` lines said once
     billing: list[str] = field(default_factory=list)  # repos whose CI GitHub did not start
     # repos with nothing to report: no findings, findings only past the budget, cooling down
     clean: int = 0
@@ -57,6 +61,11 @@ class Digest:
             lines += ["", "Quiet: " + quiet]
         return "\n".join(lines)
 
+    def mark_told(self, state: State) -> None:
+        """Only once the digest was delivered: a run killed before that says it all again."""
+        for key in self.told:
+            state.set_mark(key, date.today().isoformat())
+
     def _quiet(self) -> str:
         parts = [
             f"{self.clean} clean" if self.clean else "",
@@ -70,10 +79,13 @@ class Digest:
         return ", ".join(p for p in parts if p)
 
 
-def send(text: str) -> None:
-    """Telegram when configured, else a desktop notification; the log has it either way."""
+def send(text: str) -> bool:
+    """Telegram when configured, else a desktop notification; the log has it either way.
+    False when Telegram is configured and failed: the fallback shows the header only."""
     log.info("%s", text)
     token, chat = os.environ.get(TOKEN_ENV, ""), os.environ.get(CHAT_ENV, "")
-    if token and chat.lstrip("-").isdigit() and bot_send(token, int(chat), text):
-        return
+    telegram = bool(token) and chat.lstrip("-").isdigit()
+    if telegram and bot_send(token, int(chat), text):
+        return True
     notify("greenkeep", text.splitlines()[0])
+    return not telegram

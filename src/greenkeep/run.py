@@ -131,12 +131,7 @@ def _settle_branch(job: Job, fp: str) -> bool:
         log.warning("%s: cannot ask GitHub about %s: %s", job.ws.name, branch, exc)
         return False
     if pr:
-        try:
-            sha = github.merge_sha(job.ws, pr)
-        except WorkspaceError:
-            sha = ""  # the revert check backfills it from the PR
-        job.state.set(job.ws.name, fp, status="merged", pr=pr, sha=sha)
-        append("merged", {"finding": fp, "model": "unknown (run killed)", "pr": pr, "sha": sha})
+        _record_merge(job, fp, pr, "unknown (run killed)")
     else:
         github.abandon(job.ws, branch)
         if job.state.status(job.ws.name, fp) == "proposed":
@@ -144,20 +139,34 @@ def _settle_branch(job: Job, fp: str) -> bool:
     return True
 
 
-def park_closed_proposals(job: Job) -> None:
-    """A plan PR the owner closed without merging: the finding is parked (rewrite the item
-    to bring it back). A failed gh changes nothing this run."""
+def _record_merge(job: Job, fp: str, pr: int, model: str) -> None:
+    """A merge this run did not make itself: recorded, so it is watched and spends the budget."""
+    try:
+        sha = github.merge_sha(job.ws, pr)
+    except WorkspaceError:
+        sha = ""  # the revert check backfills it from the PR
+    job.state.set(job.ws.name, fp, status="merged", pr=pr, sha=sha)
+    append("merged", {"finding": fp, "model": model, "pr": pr, "sha": sha})
+
+
+def settle_proposals(job: Job) -> None:
+    """A plan PR the owner settled while its item is still open. Closed without merging: the
+    finding is parked (rewrite the item to bring it back). Merged (then reverted, or the item
+    is there twice): the merge is recorded, so the next revert check sees it and the repo's
+    other items go on. A failed gh changes nothing this run."""
     current = {f.fingerprint for f in job.base.findings}
     for fp, pr, _ in job.state.proposed(job.ws.name):
         if fp not in current or pr is None:
             continue  # close_vanished settles it
         try:
-            closed = github.pr_closed(job.ws, pr)
+            pr_state = github.pr_state(job.ws, pr)
         except WorkspaceError as exc:
             log.warning("%s: cannot ask GitHub about PR #%s: %s", job.ws.name, pr, exc)
             continue
-        if closed:
+        if pr_state == "CLOSED":
             job.state.set(job.ws.name, fp, status="parked")
+        elif pr_state == "MERGED":
+            _record_merge(job, fp, pr, "unknown (owner merged)")
 
 
 def close_parked(job: Job) -> None:
@@ -603,13 +612,14 @@ def _cooling(target: Target, state: State) -> bool:
 
 
 def _tell_owner(ws: Workspace, state: State, digest: Digest) -> None:
-    """What only the owner can settle goes in the digest once, not every day."""
+    """What only the owner can settle goes in the digest once, not every day: `Digest.told`
+    is marked in the state after the digest was delivered."""
     for note in ready.owner_notes(ws.root):
         key = f"told:{ws.name}:{note}"
         if not state.mark(key):
             digest.owner.append(f"{ws.name}: {note}")
             digest.new_notes = True
-            state.set_mark(key, date.today().isoformat())
+            digest.told.append(key)
 
 
 def _tell_proposed(ws: Workspace, state: State, digest: Digest) -> None:
@@ -619,7 +629,7 @@ def _tell_proposed(ws: Workspace, state: State, digest: Digest) -> None:
         if not state.mark(key):
             digest.owner.append(f"{ws.name}: PR #{pr} waits for your merge: {title}")
             digest.new_notes = True
-            state.set_mark(key, date.today().isoformat())
+            digest.told.append(key)
 
 
 def run_repo(target: Target, opts: Options, state: State, digest: Digest) -> None:
@@ -656,7 +666,8 @@ def _red_baseline(name: str, healed: str, digest: Digest) -> None:
         )
     elif healed == repair.CRASHED:
         digest.problems.append(
-            f"{name}: baseline tests crashed in a clean clone; the next run tries again"
+            f"{name}: baseline tests crashed or were killed (out of memory?) in a clean clone; "
+            "the next run tries again"
         )
     elif healed == repair.HUNG:
         digest.owner.append(f"{name}: baseline tests are red and hang, so they cannot be healed")
@@ -703,7 +714,7 @@ def _upkeep(job: Job) -> None:
     if not job.opts.push:  # a dry run tells, but does not remember it told
         job.digest.owner += [f"{job.ws.name}: {note}" for note in ready.owner_notes(job.ws.root)]
         return
-    park_closed_proposals(job)
+    settle_proposals(job)
     close_vanished(job)
     close_parked(job)
     _tell_owner(job.ws, job.state, job.digest)

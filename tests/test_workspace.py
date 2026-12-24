@@ -94,3 +94,14 @@ def test_only_the_baseline_runs_a_crashed_suite_once_more(monkeypatch):
     red = workspace.TestRun(False, {}, "1 failed")
     monkeypatch.setattr(workspace, "run_tests", lambda ws: red)
     assert workspace.baseline_tests(None) is red  # a plain red suite is not re-run
+
+
+@pytest.mark.parametrize(("code", "crashed"), [(137, True), (-9, True), (1, False)])
+def test_a_suite_killed_for_memory_is_a_crash_not_a_hang(monkeypatch, tmp_path, code, crashed):
+    # SIGKILL leaves no faulthandler header and no test count, only the exit code
+    ws = workspace.Workspace("demo", tmp_path, tmp_path)
+    monkeypatch.setattr(workspace, "_addopts", lambda ws: [])
+    monkeypatch.setattr(
+        workspace, "sh", lambda *_, **__: SimpleNamespace(returncode=code, stdout="", stderr="")
+    )
+    assert workspace.run_tests(ws).crashed is crashed

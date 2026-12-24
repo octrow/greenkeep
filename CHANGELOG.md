@@ -3,6 +3,9 @@
 ## Unreleased
 
 - With both agent slots spent, a finding that used up its attempts waits without model calls, and two of them stop the run's work on that repo (no cool-down). Such a repo is a "Problems" line, not "clean", and a waiting hunted bug starts no new hunt while its line is still there. Waiting test findings count toward the cap of 3 failed test findings per repo, which never blocks a waiting one.
+- A plan PR merged and reverted before the next run no longer blocks the repo's other plan items; the revert is noticed. A merge commit that turned CI red is reverted too (`-m 1`).
+- "PR waits for your merge" and the readiness notes count as told only once the digest was delivered; a killed run or a failed Telegram repeats them. The same goes for the once-a-day lines.
+- A test suite killed for memory (exit 137) is reported as crashed or killed and run once more, not called hanging.
 - Fewer lost attempts on bug fixes: the patcher, the hunter and the escalation agent are told which lines no test runs, the patcher also where the module's tests live, and the reviewer no longer asks for files the gate forbids.
 - `--boost` takes an optional offset (`02:59+05:00`); without one it is the local time of the shell that runs it, and the command says so. A boost over 23 hours long prints a warning; a second `--boost` takes `boost_budget` from the config, not the earlier BOOST file; the file is written atomically and a non-UTF-8 one is ignored with a warning. `--budget` below 0 and flags that would do nothing with `--boost` or `--stop` are an argparse error.
 - A heal's mark is set only after its merge returned or failed, so a run killed while the merge waited tries again and reuses the open PR. A red baseline goes to "Needs you" only when the heal tried and failed or the suite hangs; no agent slot left or a crash stays a problem for the next run.

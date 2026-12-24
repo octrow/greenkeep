@@ -10,7 +10,7 @@ import re
 
 from . import github
 from .state import State
-from .workspace import Workspace
+from .workspace import Workspace, WorkspaceError, sh
 
 log = logging.getLogger(__name__)
 
@@ -34,11 +34,26 @@ def broke_main(ws: Workspace, sha: str) -> bool:
     )
 
 
-def _revert(ws: Workspace, sha: str, pr: int | None) -> int:
-    """A revert PR, merged: no model writes it, `git revert` does."""
+def _on_base(ws: Workspace, sha: str) -> bool:
+    """False once the base branch was reset and force-pushed without this commit."""
+    cmd = ["git", "merge-base", "--is-ancestor", sha, ws.base_branch]
+    return sh(cmd, ws.root, check=False).returncode == 0
+
+
+def _revert(ws: Workspace, sha: str, pr: int | None) -> int | None:
+    """A revert PR, merged: no model writes it, `git revert` does. None when there is
+    nothing left to revert: the owner undid the change in a way `reverted` cannot see."""
     branch = f"greenkeep/revert-{sha[:10]}"
     ws.git("checkout", "-q", "-B", branch, ws.base_branch)
-    ws.git("revert", "--no-edit", sha)  # a conflict raises: the repo fails this run
+    # an owner may merge a plan PR with a merge commit: undo it against main, its first parent
+    parents = ws.git("rev-list", "--parents", "-n", "1", sha).split()[1:]
+    mainline = ["-m", "1"] if len(parents) > 1 else []
+    try:
+        ws.git("revert", "--no-edit", *mainline, sha)
+    except WorkspaceError:
+        if ws.git("status", "--porcelain", "--untracked-files=no").strip():
+            raise  # a conflict: the repo fails this run
+        return None
     return github.publish(
         ws,
         branch,
@@ -65,13 +80,19 @@ def check(ws: Workspace, state: State, *, push: bool) -> list[str]:
         state.set(ws.name, fp, status="reverted")
         lines.append(f"{ws.name}: greenkeep merge #{pr} was reverted")
     for fp, pr, sha in state.watched(ws.name):
+        undone = f"{ws.name}: greenkeep merge #{pr} turned CI on {ws.base_branch} red and is already undone"
+        if github.ci_red(ws, sha) and not _on_base(ws, sha):
+            state.set(ws.name, fp, status="reverted")
+            lines.append(undone)
+            continue
         if not broke_main(ws, sha):
             continue
         what = f"{ws.name}: CI on {ws.base_branch} went red after greenkeep merge #{pr}"
         if not push:
             lines.append(f"{what}; would revert")
             continue
-        lines.append(f"{what}; reverted in #{_revert(ws, sha, pr)}")
+        revert_pr = _revert(ws, sha, pr)
+        lines.append(f"{what}; reverted in #{revert_pr}" if revert_pr else undone)
         state.set(ws.name, fp, status="reverted")
     for line in lines:
         log.warning(line)

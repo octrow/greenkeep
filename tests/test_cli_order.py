@@ -176,14 +176,14 @@ def test_named_repos_without_a_config_get_the_default_budget(monkeypatch):
 
 
 def scheduled_main(
-    monkeypatch, tmp_path, sent: list[str], run_all=None, load=None, backup=None
+    monkeypatch, tmp_path, sent: list[str], run_all=None, load=None, backup=None, delivered=True
 ) -> tuple[State, int]:
     """One scheduled `greenkeep --push` on a state.db in tmp_path (it persists between calls)."""
     state = State(tmp_path / "state.db")
     monkeypatch.setattr(cli, "State", lambda *_: state)
     monkeypatch.setattr(cli, "paused", lambda: False)
     monkeypatch.setattr(cli, "sweep", lambda: None)
-    monkeypatch.setattr(cli, "send", sent.append)
+    monkeypatch.setattr(cli, "send", lambda text: sent.append(text) or delivered)
     monkeypatch.setattr(cli, "_setup_logging", lambda *_: None)
     cfg = SimpleNamespace(
         repos=[Target("octrow/a")],
@@ -348,3 +348,31 @@ def test_a_push_run_next_to_another_does_nothing_and_a_dry_run_is_not_held_back(
         assert cli.main([]) == 0 and ran == [1]  # a dry run takes no lock
     scheduled_main(*args, run_all=lambda *_: ran.append(1) or Digest())
     assert ran == [1, 1]
+
+
+def test_what_is_said_once_counts_as_told_only_when_the_digest_was_delivered(monkeypatch, tmp_path):
+    key = "told:a:PR #1 waits for your merge"
+
+    def run_all(*_):
+        return Digest(reached=1, owner=["a: PR #1 waits for your merge: x"], told=[key])
+
+    args = (monkeypatch, tmp_path, [])
+    state, _ = scheduled_main(*args, run_all=run_all, delivered=False)
+    assert not state.mark(key) and state.ran_today()  # the next day's run says it again
+    state.set_mark("run", "")
+    state, _ = scheduled_main(*args, run_all=run_all)
+    assert state.mark(key)
+
+
+def test_the_once_a_day_lines_are_repeated_until_one_is_delivered(monkeypatch, tmp_path):
+    def broken():
+        raise cli.ConfigError("repos: expected a list")
+
+    for kwargs in (
+        {"load": broken},
+        {"run_all": lambda *_: Digest(limited=True, problems=["Claude unavailable"])},
+    ):
+        sent = []
+        for delivered in (False, True, True):
+            scheduled_main(monkeypatch, tmp_path, sent, delivered=delivered, **kwargs)
+        assert len(sent) == 2

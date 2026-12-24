@@ -28,6 +28,7 @@ TEST_TIMEOUT = 1800
 STALE_CLONE_SECONDS = 24 * 3600  # a run takes about an hour; older clones lost their run
 PYTEST_NO_TESTS = 5
 CRASH = "Fatal Python error"  # faulthandler's header, which pytest turns on
+KILLED = (137, -9)  # SIGKILL (systemd's MemoryMax): no header, only the exit code
 OUTPUT_TAIL = 3000
 UNSAFE_OK = "F841,RUF059"  # unused variable, unused unpacked variable
 # a boost also lints for real improvements: complexity, too many branches or statements,
@@ -218,7 +219,7 @@ class TestRun:
     cov: dict
     output: str
     no_tests: bool = False  # pytest collected nothing (exit 5)
-    crashed: bool = False  # the interpreter died (faulthandler's header in the output)
+    crashed: bool = False  # the interpreter died (faulthandler's header) or was killed
 
 
 PYTEST_TOTALS = re.compile(
@@ -382,7 +383,8 @@ def run_tests(ws: Workspace) -> TestRun:
         return TestRun(False, {}, str(exc))
     tail = suite_tail(proc.stdout + proc.stderr)
     if proc.returncode not in (0, PYTEST_NO_TESTS):
-        return TestRun(False, {}, tail, crashed=CRASH in proc.stdout + proc.stderr)
+        crashed = proc.returncode in KILLED or CRASH in proc.stdout + proc.stderr
+        return TestRun(False, {}, tail, crashed=crashed)
     # --source makes never-imported modules show up at 0%: that is what bootstraps a repo
     # without tests. With nothing measured at all, coverage refuses to report.
     out = ws.scratch / "cov.json"

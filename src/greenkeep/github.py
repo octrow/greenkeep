@@ -112,9 +112,9 @@ def merged_pr(ws: Workspace, branch: str) -> int | None:
     return int(out) if out.isdigit() else None
 
 
-def pr_closed(ws: Workspace, pr: int) -> bool:
-    """Whether this PR was closed without a merge; a failed gh raises."""
-    return _gh(ws, "pr", "view", str(pr), "--json", "state", "--jq", ".state") == "CLOSED"
+def pr_state(ws: Workspace, pr: int) -> str:
+    """OPEN, CLOSED (without a merge) or MERGED; a failed gh raises."""
+    return _gh(ws, "pr", "view", str(pr), "--json", "state", "--jq", ".state")
 
 
 def _repo(ws: Workspace) -> str:
@@ -261,10 +261,7 @@ def merge(ws: Workspace, pr: int, head: str = "") -> None:
         _wait_for_required_checks(ws, pr)  # red or hung CI raises: the attempt fails
     proc = sh(cmd, ws.root, check=False)
     # gh can fail after GitHub merged (a dropped connection): the merge still stands
-    if (
-        proc.returncode
-        and _gh(ws, "pr", "view", str(pr), "--json", "state", "--jq", ".state") != "MERGED"
-    ):
+    if proc.returncode and pr_state(ws, pr) != "MERGED":
         raise WorkspaceError(
             f"gh pr merge {pr} exit {proc.returncode}: {(proc.stderr or proc.stdout)[-800:]}"
         )
