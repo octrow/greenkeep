@@ -7,7 +7,6 @@ is kept. The scheduled run is `greenkeep --push`.
 from __future__ import annotations
 
 import argparse
-import fcntl
 import logging
 import subprocess
 import sys
@@ -43,6 +42,11 @@ from .run import run_repo
 from .state import DEFAULT_DB, State
 from .workspace import WorkspaceError, sweep
 
+if sys.platform == "win32":
+    import msvcrt
+else:
+    import fcntl
+
 log = logging.getLogger("greenkeep")
 
 LOG_FILE = LOGS / DAEMON_LOG  # the scheduled run's log; the dashboard tails it
@@ -58,19 +62,26 @@ BOOST_WARN = timedelta(hours=23)  # a boost this long is a mistyped time
 UNAVAILABLE_TOLD = "unavailable-told"  # the mark: the day the owner last heard Claude is out
 
 
+def _try_lock(fd: int) -> bool:
+    """Take the lock without waiting; False while another process has it."""
+    try:
+        if sys.platform == "win32":
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except (BlockingIOError, PermissionError):  # flock's and msvcrt's "it is taken"
+        return False
+    return True
+
+
 @contextmanager
 def _run_lock() -> Generator[bool]:
     """The lock one --push run holds for its whole length; False while another run has it.
     systemd never starts the timer's run twice, so this is a run by hand next to it: both
     would open a PR for the same finding."""
     RUN_LOCK.parent.mkdir(parents=True, exist_ok=True)
-    with RUN_LOCK.open("w") as held:  # closing it lets go of the lock
-        try:
-            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            yield False
-        else:
-            yield True
+    with RUN_LOCK.open("a") as held:  # closing it lets go of the lock
+        yield _try_lock(held.fileno())
 
 
 def _hhmm(text: str) -> time:

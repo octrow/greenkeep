@@ -120,7 +120,7 @@ Module: `cli`, `config`
 Decides: whether this run does anything at all.
 Branches:
 - `~/.config/greenkeep/PAUSE` exists → log "paused", exit 0, no digest;
-- `--push` while another `--push` run holds `~/.local/share/greenkeep/run.lock` (`flock`, held for the whole run) → log a warning, exit 0, no digest; a dry run takes no lock;
+- `--push` while another `--push` run holds `~/.local/share/greenkeep/run.lock` (`flock`, `msvcrt.locking` on Windows; held for the whole run) → log a warning, exit 0, no digest; a dry run takes no lock;
 - otherwise → go on.
 Only the owner writes the file (`--stop` does it for them); the owner, `--boost` or the dashboard deletes it. greenkeep never pauses itself (ADR 0004): a bad merge cools its repo down instead (step 9).
 Module: `cli`, `config`

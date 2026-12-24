@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- greenkeep starts on Windows again: the lock of a `--push` run uses `msvcrt` there, not `fcntl`.
 - With both agent slots spent, a finding that used up its attempts waits without model calls, and two of them stop the run's work on that repo (no cool-down). Such a repo is a "Problems" line, not "clean", and a waiting hunted bug starts no new hunt while its line is still there. Waiting test findings count toward the cap of 3 failed test findings per repo, which never blocks a waiting one.
 - A plan PR merged and reverted before the next run no longer blocks the repo's other plan items; the revert is noticed. A merge commit that turned CI red is reverted too (`-m 1`).
 - "PR waits for your merge" and the readiness notes count as told only once the digest was delivered; a killed run or a failed Telegram repeats them. The same goes for the once-a-day lines.
