@@ -28,9 +28,9 @@ from .core import (
 from .digest import Digest
 from .edits import EditError
 from .events import RUN_ID, add, append, bump, wide
-from .findings import Finding, added_lint, is_vendored, untested_findings
+from .findings import Finding, _digest, added_lint, is_vendored, untested_findings
 from .gate import suppressions
-from .kinds import BUGS, kind_of
+from .kinds import BUGS, kind_of, waiting
 from .logsetup import register_log_secrets
 from .state import MAX_ATTEMPTS, State
 from .workspace import (
@@ -330,7 +330,7 @@ def _record_failure(job: Job, f: Finding, reason: str) -> None:
 def _escalate(job: Job, f: Finding, issue: int | None, reasons: list[str]) -> bool:
     """One try by the agent before greenkeep gives up (ADR 0004): it edits the clone itself,
     and its change passes the same gate and review. True once merged."""
-    if not kind_of(f).escalates or len(job.digest.escalated) >= MAX_ESCALATIONS:
+    if not kind_of(f).escalates or _slots_spent(job):
         return False
     job.digest.escalated.append(f"{job.ws.name}: {f.title}")
     bump("escalations")
@@ -353,6 +353,38 @@ def _escalate(job: Job, f: Finding, issue: int | None, reasons: list[str]) -> bo
         reasons.append(f"agent: {reason}")
         append("failures", {"finding": f.title, "step": "agent", "reason": reason})
         return False
+
+
+def _slots_spent(job: Job) -> bool:
+    return len(job.digest.escalated) >= MAX_ESCALATIONS
+
+
+def _waits_for_agent(job: Job, f: Finding) -> bool:
+    """Attempts used up, yet open: no agent slot was left for it (see `work`)."""
+    return kind_of(f).escalates and waiting(job, f)
+
+
+def _held(job: Job, f: Finding) -> bool:
+    """Not worked this run, no model call: it waits for the agent and no slot is left."""
+    return _slots_spent(job) and _waits_for_agent(job, f)
+
+
+def _bug_held(job: Job) -> bool:
+    """A hunted bug is held. It is no baseline finding, so only the state knows of it."""
+    return _slots_spent(job) and any(
+        r["repo"] == job.ws.name
+        and r["fp"].startswith("bug:")
+        and r["status"] == "open"
+        and r["attempts"] >= MAX_ATTEMPTS
+        and _bug_line_there(job.ws, r["fp"])
+        for r in job.state.rows()
+    )
+
+
+def _bug_line_there(ws: Workspace, fp: str) -> bool:
+    """A bug row outlives its code: it counts only while the line it names still reads so."""
+    path, line, digest = fp.removeprefix("bug:").rsplit(":", 2)
+    return (ws.root / path).is_file() and _digest(ws.read_line(path, int(line)).strip()) == digest
 
 
 def _give_up(job: Job, f: Finding, issue: int | None, reasons: list[str]) -> None:
@@ -415,7 +447,7 @@ def work(job: Job, f: Finding) -> bool:
                 break  # up to 10 minutes each: the next attempt waits for tomorrow
     if job.state.status(job.ws.name, f.fingerprint) != "parked":
         return False
-    if kind_of(f).escalates and len(job.digest.escalated) >= MAX_ESCALATIONS:
+    if kind_of(f).escalates and _slots_spent(job):
         # the agent's slots are spent: no giving up before it had its try. The next run's one
         # patcher attempt parks it again, with a slot free. ponytail: heals and Dependabot
         # share the slots; reserve one for findings if they starve the queue
@@ -481,9 +513,10 @@ def _hunted(job: Job, enabled: bool) -> list[Finding]:
 def _ordered(job: Job, hunting: bool) -> list[Finding]:
     """Plan items, then bugs (urgent lint, hunted), then missing tests, then the rest.
     The candidates are already in that order; the hunt fills the gap when none of them is
-    a plan item or a bug, so it goes ahead of the tests and style ones."""
+    a plan item or a bug, so it goes ahead of the tests and style ones. A bug waiting for an
+    agent slot is still a bug left: no new hunt."""
     found = _candidates(job)
-    if any(kind_of(f).priority(f) <= BUGS for f in found):
+    if any(kind_of(f).priority(f) <= BUGS for f in found) or (hunting and _bug_held(job)):
         return found
     return [*_hunted(job, hunting), *found]
 
@@ -492,15 +525,15 @@ def _work_repo(job: Job, hunting: bool = False) -> None:
     # ponytail: the order holds inside one repo only; the budget is shared, so a style fix in
     # an early repo can still take it before a plan item in a later one. Upgrade path: two
     # passes over the repos (plan items and bugs first, the rest after)
-    candidates = _ordered(job, hunting)[:MAX_FINDINGS_PER_REPO]
-    if not candidates:
-        job.digest.clean += 1
-        return
-    parked_in_a_row, parked_claims, worked = 0, 0, False
+    ordered = _ordered(job, hunting)
+    held = [f for f in ordered if _held(job, f)]
+    candidates = [f for f in ordered if f not in held][:MAX_FINDINGS_PER_REPO]
+    parked_in_a_row, waiting_in_a_row, worked = 0, 0, False
+    parked_claims = sum(f.kind in CLAIM_KINDS for f in held)
     for f in candidates:
         if f.kind in CLAIM_KINDS and parked_claims >= MAX_PARKED_CLAIMS:
             continue  # no cool-down for it, but a hunt that always parks must not cost every run
-        if not _within_budget(job, f):
+        if _held(job, f) or not _within_budget(job, f):  # an agent above may take the last slot
             continue  # a later finding may still be budget-exempt (security)
         worked = True
         bump("worked")
@@ -508,7 +541,8 @@ def _work_repo(job: Job, hunting: bool = False) -> None:
             # ponytail: one merge per repo per run, the baseline is stale after it;
             # re-run the baseline here if one fix per repo per day proves too slow
             return
-        if job.state.status(job.ws.name, f.fingerprint) != "parked":
+        waits = _waits_for_agent(job, f)  # as good as parked: it failed every attempt
+        if not waits and job.state.status(job.ws.name, f.fingerprint) != "parked":
             continue  # timed out: it waits for the next run, the repo is not to blame
         if f.kind in CLAIM_KINDS:
             # a park says the claim was wrong, not that the repo is broken: it neither counts
@@ -517,7 +551,10 @@ def _work_repo(job: Job, hunting: bool = False) -> None:
             parked_claims += 1
             continue
         parked_in_a_row += 1
+        waiting_in_a_row += waits
         if parked_in_a_row >= MAX_PARKED_IN_A_ROW:
+            if waiting_in_a_row:
+                return  # enough for this run; a cool-down would hold the agent's queue a week
             # the repo, not the findings, is likely the problem: stop paying for it
             until = job.state.cool_down(
                 job.ws.name, job.ws.git("rev-parse", "HEAD").strip(), tool_head()
@@ -529,7 +566,19 @@ def _work_repo(job: Job, hunting: bool = False) -> None:
             return
     _note_parked_hunt(job, candidates)
     if not worked:
+        _note_idle(job, candidates, bool(held) or (hunting and _bug_held(job)))
+
+
+def _note_idle(job: Job, candidates: list[Finding], held: bool) -> None:
+    """Why nothing was worked: the budget, findings waiting for the agent, or nothing to do."""
+    if any(not _within_budget(job, f) for f in candidates):
         job.digest.waiting.append(job.ws.name)
+    elif held:
+        job.digest.problems.append(
+            f"{job.ws.name}: findings wait for an agent slot, the next run tries again"
+        )
+    else:
+        job.digest.clean += 1
 
 
 def _note_parked_hunt(job: Job, candidates: list[Finding]) -> None:

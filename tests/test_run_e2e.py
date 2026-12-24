@@ -814,8 +814,8 @@ def work_order(monkeypatch, candidates, hunted, limit=10) -> tuple[list[str], li
     monkeypatch.setattr(run, "MAX_FINDINGS_PER_REPO", limit)
     job = SimpleNamespace(
         ws=SimpleNamespace(name="r"),
-        state=SimpleNamespace(status=lambda *a: "open"),
-        digest=SimpleNamespace(clean=0, waiting=[]),
+        state=SimpleNamespace(status=lambda *a: "open", attempts=lambda *a: 0, rows=list),
+        digest=SimpleNamespace(clean=0, waiting=[], problems=[], escalated=[]),
     )
     run._work_repo(job, hunting=True)
     return worked, asked
@@ -853,7 +853,9 @@ def test_the_cut_applies_to_the_list_with_the_hunted_bugs_in_it(monkeypatch):
     assert worked == ["hunted", "tests"]
 
 
-def parked_run(monkeypatch, found: list[Finding], status: str = "parked") -> SimpleNamespace:
+def parked_run(
+    monkeypatch, found: list[Finding], status: str = "parked", attempts=None, spent=False
+) -> SimpleNamespace:
     """What `_work_repo` does when every finding it works gets this status."""
     out = SimpleNamespace(cooled=[], tried=[], marked=[])
     monkeypatch.setattr(run, "_ordered", lambda job, hunting: found)
@@ -864,9 +866,12 @@ def parked_run(monkeypatch, found: list[Finding], status: str = "parked") -> Sim
     job = SimpleNamespace(
         ws=SimpleNamespace(name="r", git=lambda *a: "head"),
         state=SimpleNamespace(
-            status=lambda *a: status, cool_down=lambda *a: out.cooled.append(1) or "soon"
+            status=lambda *a: status,
+            attempts=lambda repo, fp: (attempts or {}).get(fp.split(":", 1)[1], 0),
+            rows=list,
+            cool_down=lambda *a: out.cooled.append(1) or "soon",
         ),
-        digest=SimpleNamespace(clean=0, waiting=[], problems=[]),
+        digest=SimpleNamespace(clean=0, waiting=[], problems=[], escalated=["a", "b"] * spent),
     )
     run._work_repo(job)
     return out
@@ -892,6 +897,17 @@ def test_after_two_parked_claims_a_run_skips_the_other_claims_but_not_the_rest(m
     assert out.tried == ["x", "y", "tests", "E501"] and out.cooled == [1]
     # the two lint findings parked in a row: that cool-down is the lint's own, not the claims'
     assert parked_run(monkeypatch, found[:3]).tried == ["x", "y"]
+
+
+@pytest.mark.parametrize("kind", ["bug", "plan"])
+def test_claims_waiting_for_a_slot_count_toward_the_claim_limit(monkeypatch, kind):
+    found = [kind_finding(kind, c) for c in "xyz"] + [TESTS]
+    # used up in this run
+    out = parked_run(monkeypatch, found, status="open", attempts={"x": 3, "y": 3}, spent=False)
+    assert out.tried == ["x", "y", "tests"] and out.cooled == []
+    # waiting since an earlier run: not worked, and no other claim is
+    out = parked_run(monkeypatch, found, status="open", attempts={"x": 3, "y": 3}, spent=True)
+    assert out.tried == ["tests"] and out.cooled == []
 
 
 def test_a_hunt_whose_bugs_all_parked_counts_as_an_empty_hunt(monkeypatch):
@@ -921,6 +937,146 @@ def test_a_hunt_that_always_parks_is_left_alone_after_two_runs(tmp_path, monkeyp
         run.run_repo(Target(str(src), hunt=True), opts, state, Digest())
     hunts = [c for c in calls if c.startswith(llm.HUNT_SYSTEM)]
     assert len(hunts) == 2  # each parked hunt counted as empty: the unchanged module is left alone
+
+
+MODULES = {f"m{i}.py": BIG for i in range(4)}
+
+
+def spent_run(target: Target, state: run.State) -> Digest:
+    """A run whose agent slots went to earlier repos."""
+    digest = Digest(escalated=["a: x", "b: y"])
+    run.run_repo(target, run.Options(push=False, budget=3, model="x", keep=False), state, digest)
+    return digest
+
+
+def test_with_the_slots_spent_a_hopeless_repo_stops_costing_model_calls(tmp_path, monkeypatch):
+    src = make_repo(tmp_path, monkeypatch, MODULES)
+    fake = fake_llm(monkeypatch, ["no"])
+    prompts = fake_agent(monkeypatch, {})
+    state = run.State(Path(":memory:"))
+    calls, digests = [], []
+    for _ in range(3):
+        digests.append(spent_run(Target(str(src)), state))
+        calls.append(len(fake.patch_prompts))
+    # two findings use up their attempts a run; once all four wait, nothing is called
+    assert calls == [6, 12, 12]
+    assert state.cool_down_of("demo") is None and not prompts
+    assert digests[-1].clean == 0 and "wait for an agent slot" in digests[-1].problems[0]
+    # a later run with free slots takes them to the agent
+    run.run_repo(Target(str(src)), run.Options(False, 3, "x", False), state, Digest())
+    assert len(prompts) == 2 and len(fake.patch_prompts) == 14
+
+
+def test_with_free_slots_two_parks_still_cool_the_repo_down(tmp_path, monkeypatch):
+    src = make_repo(tmp_path, monkeypatch, MODULES)
+    fake = fake_llm(monkeypatch, ["no"])
+    state = run.State(Path(":memory:"))
+    calls = []
+    for _ in range(3):
+        run.run_repo(Target(str(src)), run.Options(False, 3, "x", False), state, Digest())
+        calls.append(len(fake.patch_prompts))
+    assert calls == [6, 6, 6] and state.cool_down_of("demo") is not None
+
+
+def test_a_bug_waiting_for_a_slot_is_not_hunted_again(tmp_path, monkeypatch):
+    src = make_repo(tmp_path, monkeypatch, {"demo.py": CLAMP, "tests/test_demo.py": CLAMP_TEST})
+    fake = fake_llm(monkeypatch, ["no edits in this reply"])
+    prompts = fake_agent(monkeypatch, {})
+    calls = []
+
+    def claude(prompt: str, **kw) -> SimpleNamespace:
+        calls.append(prompt)
+        text = {llm.HUNT_SYSTEM: CLAIMS, llm.SKEPTIC_SYSTEM: '{"keep": [0]}'}
+        for system, reply in text.items():
+            if prompt.startswith(system):
+                return SimpleNamespace(text=reply)
+        return fake.review(prompt, **kw)
+
+    monkeypatch.setattr(llm, "run_claude", claude)
+    state = run.State(Path(":memory:"))
+    for _ in range(3):
+        digest = spent_run(Target(str(src), hunt=True), state)
+    assert len(calls) == 2 and len(fake.patch_prompts) == run.MAX_ATTEMPTS
+    assert digest.clean == 0 and "wait for an agent slot" in digest.problems[0]
+    opts = run.Options(push=False, budget=3, model="x", keep=False)
+    run.run_repo(Target(str(src), hunt=True), opts, state, Digest())
+    assert len(prompts) == 1
+
+
+def hopeless_hunter(monkeypatch) -> list[str]:
+    """A hunt that claims a bug nobody can fix; returns the Hunter and Skeptic prompts."""
+    fake = fake_llm(monkeypatch, ["no edits in this reply"])
+    calls = []
+
+    def claude(prompt: str, **kw) -> SimpleNamespace:
+        text = {llm.HUNT_SYSTEM: CLAIMS, llm.SKEPTIC_SYSTEM: '{"keep": [0]}'}
+        for system, reply in text.items():
+            if prompt.startswith(system):
+                calls.append(prompt)
+                return SimpleNamespace(text=reply)
+        return fake.review(prompt, **kw)
+
+    monkeypatch.setattr(llm, "run_claude", claude)
+    return calls
+
+
+def test_a_waiting_bug_whose_line_is_gone_no_longer_holds_the_hunt(tmp_path, monkeypatch):
+    src = make_repo(tmp_path, monkeypatch, {"demo.py": CLAMP, "tests/test_demo.py": CLAMP_TEST})
+    calls = hopeless_hunter(monkeypatch)
+    state = run.State(Path(":memory:"))
+    spent_run(Target(str(src), hunt=True), state)
+    (src / "demo.py").write_text("# moved\n" + CLAMP)
+    git(src, "commit", "-qam", "rewrite")
+    git(src, "push", "-q", "origin", "main")
+    digest = spent_run(Target(str(src), hunt=True), state)
+    assert len(calls) == 4  # hunted again
+    assert not any("wait for an agent slot" in p for p in digest.problems[1:])
+
+
+def test_a_waiting_bug_promises_no_retry_when_the_repo_is_not_hunted(tmp_path, monkeypatch):
+    src = make_repo(tmp_path, monkeypatch, {"demo.py": CLAMP, "tests/test_demo.py": CLAMP_TEST})
+    hopeless_hunter(monkeypatch)
+    state = run.State(Path(":memory:"))
+    spent_run(Target(str(src), hunt=True), state)
+    digest = spent_run(Target(str(src), hunt=False), state)
+    assert digest.clean == 1 and not digest.problems
+
+
+def test_waiting_tests_count_toward_the_parked_tests_cap(tmp_path, monkeypatch):
+    src = make_repo(tmp_path, monkeypatch, {f"m{i}.py": BIG for i in range(9)})
+    fake = fake_llm(monkeypatch, ["no"])
+    prompts = fake_agent(monkeypatch, {})
+    state = run.State(Path(":memory:"))
+    calls = []
+    for _ in range(4):
+        digest = spent_run(Target(str(src)), state)
+        calls.append(len(fake.patch_prompts))
+    assert calls == [6, 12, 12, 12] and "wait for an agent slot" in digest.problems[0]
+    # the cap never blocks a waiting finding: with free slots each of the four gets the agent
+    for _ in range(2):
+        state.lift_cool_down("demo")
+        run.run_repo(Target(str(src)), run.Options(False, 3, "x", False), state, Digest())
+    assert len(prompts) == 4 and len(fake.patch_prompts) == 16
+    assert [r["status"] for r in state.rows()] == ["parked"] * 4
+
+
+def test_a_waiting_finding_is_skipped_once_an_earlier_one_takes_the_last_slot(
+    tmp_path, monkeypatch
+):
+    src = make_repo(tmp_path, monkeypatch, {f"m{i}.py": BIG for i in range(3)})
+    fake = fake_llm(monkeypatch, ["no"])
+    prompts = fake_agent(monkeypatch, {})
+    state = run.State(Path(":memory:"))
+    state.set("demo", "untested:m1.py", attempts=run.MAX_ATTEMPTS)
+    digest = Digest(escalated=["a: x"])
+    run.run_repo(Target(str(src)), run.Options(False, 3, "x", False), state, digest)
+    # m0: three attempts, the last slot, parked; m1: skipped; m2: three attempts, waits
+    assert len(prompts) == 1 and len(fake.patch_prompts) == 2 * run.MAX_ATTEMPTS
+    assert state.status("demo", "untested:m0.py") == "parked"
+    assert state.attempts("demo", "untested:m1.py") == run.MAX_ATTEMPTS
+    assert state.is_workable("demo", "untested:m2.py")
+    assert state.attempts("demo", "untested:m2.py") == run.MAX_ATTEMPTS
+    assert state.cool_down_of("demo") is None  # one parked and one waiting: no cool-down
 
 
 class Killed(BaseException):

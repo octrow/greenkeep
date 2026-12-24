@@ -24,6 +24,7 @@ from .edits import EditError, apply_edits, parse_edits, python_block
 from .findings import Finding, added_lint, rank
 from .gate import coverage_violations, is_test_path, line_is_covered, uncovered_lines
 from .github import web_url
+from .state import MAX_ATTEMPTS
 from .workspace import (
     PYTEST_FAILED,
     TestRun,
@@ -287,6 +288,12 @@ def needs_extra(root: Path, path: str, source: str) -> bool:
     return bool({canonicalize_name(n) for n in imported(source)} & deps.extra_only(root, path))
 
 
+def waiting(job: Job, f: Finding) -> bool:
+    """Attempts used up, yet open: it waits for an agent slot (`run.work`)."""
+    name, fp = job.ws.name, f.fingerprint
+    return job.state.status(name, fp) == "open" and job.state.attempts(name, fp) >= MAX_ATTEMPTS
+
+
 class Untested(Kind):
     gate_note = (
         "only test files added, within the line budget; full test suite green; "
@@ -309,13 +316,14 @@ class Untested(Kind):
     def attemptable(self, job: Job, f: Finding) -> bool:
         if (job.ws.root / characterization_path(f, job.ws.root, job.ws.tests)).exists():
             return False
-        # parked test findings the repo still has: a module tested or deleted since is gone
-        parked = sum(
-            job.state.status(job.ws.name, g.fingerprint) == "parked"
+        # failed test findings the repo still has: a module tested or deleted since is gone
+        failed = sum(
+            job.state.status(job.ws.name, g.fingerprint) == "parked" or waiting(job, g)
             for g in job.base.findings
             if g.fingerprint.startswith("untested:")
         )
-        if parked >= MAX_PARKED_TESTS:
+        # a waiting one is never blocked by the cap it counts toward: the agent is still due
+        if failed >= MAX_PARKED_TESTS and not waiting(job, f):
             return False  # the repo's tests are what the patcher cannot match
         source = (job.ws.root / f.path).read_text()
         return not needs_service(source) and not needs_extra(job.ws.root, f.path, source)
